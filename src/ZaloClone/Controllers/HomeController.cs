@@ -19,12 +19,40 @@ public class HomeController : Controller
     private readonly AppDbContext _context;
     private readonly IChatService _chatService;
     private readonly ILogger<HomeController> _logger;
+    private readonly IHubContext<ChatHub> _hubContext;
 
-    public HomeController(AppDbContext context, IChatService chatService, ILogger<HomeController> logger)
+    public HomeController(AppDbContext context,IChatService chatService,ILogger<HomeController> logger,IHubContext<ChatHub> hubContext)
     {
         _context = context;
         _chatService = chatService;
         _logger = logger;
+        _hubContext = hubContext;
+    }
+    private async Task NotifyMessageSeenAsync(
+    Guid conversationId,
+    Guid userId,
+    Guid lastMessageId,
+    DateTimeOffset? seenAt)
+    {
+        var memberIds = await _context.ConversationMembers
+            .Where(m => m.ConversationId == conversationId
+                && m.LeftAt == null
+                && m.UserId != userId)
+            .Select(m => m.UserId)
+            .ToListAsync();
+
+        if (memberIds.Count > 0)
+        {
+            await _hubContext.Clients
+                .Groups(memberIds.Select(ChatHub.GetUserGroupName).ToList())
+                .SendAsync("MessageSeen", new
+                {
+                    conversationId,
+                    userId,
+                    lastMessageId,
+                    seenAt
+                });
+        }
     }
 
     [HttpGet]
@@ -203,11 +231,17 @@ public class HomeController : Controller
                 activeMembership.LastReadMessageId = latestMsgId;
                 activeMembership.LastReadAt = DateTimeOffset.UtcNow;
                 await _context.SaveChangesAsync();
+                await NotifyMessageSeenAsync(
+                    activeId.Value,
+                    currentUserId,
+                    latestMsgId.Value,
+                    activeMembership.LastReadAt);
             }
 
             var members = await _context.ConversationMembers
                 .Where(m => m.ConversationId == activeId.Value && m.LeftAt == null)
                 .Include(m => m.User)
+                .Include(m => m.LastReadMessage)
                 .ToListAsync();
 
             var memberDtos = members.Select(m => new MemberDto
@@ -217,7 +251,10 @@ public class HomeController : Controller
                 AvatarUrl = m.User.AvatarUrl,
                 Role = m.Role,
                 Bio = m.User.Bio ?? (m.Role == "Admin" ? "Trưởng nhóm" : "Thành viên"),
-                IsOnline = ChatHub.IsUserOnline(m.UserId)
+                IsOnline = ChatHub.IsUserOnline(m.UserId),
+                LastReadMessageId = m.LastReadMessageId,
+                LastReadAt = m.LastReadAt,
+                LastReadMessageCreatedAt = m.LastReadMessage?.CreatedAt
             }).ToList();
 
             var attachments = await _context.MessageAttachments
@@ -270,6 +307,78 @@ public class HomeController : Controller
     }
 
     [HttpGet]
+    [HttpGet]
+    public async Task<IActionResult> GetMessageSeenData(Guid conversationId)
+    {
+        var currentUserId = User.GetUserId();
+
+        var isMember = await _context.ConversationMembers
+            .AnyAsync(m =>
+                m.ConversationId == conversationId &&
+                m.UserId == currentUserId &&
+                m.LeftAt == null);
+
+        if (!isMember) return Forbid();
+
+        var conv = await _context.Conversations
+            .Where(c => c.Id == conversationId)
+            .Select(c => new { c.IsGroup })
+            .FirstOrDefaultAsync();
+
+        if (conv == null) return NotFound();
+
+        var lastOwn = await _context.Messages
+            .Where(m => m.ConversationId == conversationId &&
+                        m.SenderId == currentUserId)
+            .OrderByDescending(m => m.CreatedAt)
+            .Select(m => new
+            {
+                m.Id,
+                m.CreatedAt
+            })
+            .FirstOrDefaultAsync();
+
+        if (lastOwn == null)
+        {
+            return Json(new
+            {
+                success = true,
+                isGroup = conv.IsGroup,
+                lastOwnMessageId = (Guid?)null,
+                seenMembers = Array.Empty<object>()
+            });
+        }
+
+        var seenMembers = await _context.ConversationMembers
+            .Where(m =>
+                m.ConversationId == conversationId &&
+                m.LeftAt == null &&
+                m.UserId != currentUserId &&
+                (
+                    m.LastReadMessageId == lastOwn.Id ||
+                    (
+                        m.LastReadMessage != null &&
+                        m.LastReadMessage.CreatedAt > lastOwn.CreatedAt
+                    )
+                ))
+            .OrderByDescending(m => m.LastReadAt)
+            .Select(m => new
+            {
+                m.UserId,
+                m.User.DisplayName,
+                m.User.AvatarUrl,
+                m.LastReadAt
+            })
+            .ToListAsync();
+
+        return Json(new
+        {
+            success = true,
+            isGroup = conv.IsGroup,
+            lastOwnMessageId = lastOwn.Id,
+            seenMembers
+        });
+    }
     public async Task<IActionResult> GetConversationData(Guid conversationId)
     {
         var currentUserId = User.GetUserId();
@@ -309,6 +418,11 @@ public class HomeController : Controller
             membership.LastReadMessageId = latestMsgId;
             membership.LastReadAt = DateTimeOffset.UtcNow;
             await _context.SaveChangesAsync();
+            await NotifyMessageSeenAsync(
+                conversationId,
+                currentUserId,
+                latestMsgId.Value,
+                membership.LastReadAt);
         }
 
         var conv = await _context.Conversations
@@ -318,6 +432,7 @@ public class HomeController : Controller
         var memberEntities = await _context.ConversationMembers
             .Where(m => m.ConversationId == conversationId && m.LeftAt == null)
             .Include(m => m.User)
+            .Include(m => m.LastReadMessage)
             .ToListAsync();
 
         var members = memberEntities.Select(m => new MemberDto
@@ -327,7 +442,10 @@ public class HomeController : Controller
             AvatarUrl = m.User.AvatarUrl,
             Role = m.Role,
             Bio = m.User.Bio ?? (m.Role == "Admin" ? "Trưởng nhóm" : "Thành viên"),
-            IsOnline = ChatHub.IsUserOnline(m.UserId)
+            IsOnline = ChatHub.IsUserOnline(m.UserId),
+            LastReadMessageId = m.LastReadMessageId,
+            LastReadAt = m.LastReadAt,
+            LastReadMessageCreatedAt = m.LastReadMessage?.CreatedAt
         }).ToList();
 
         Guid? otherUserId = null;

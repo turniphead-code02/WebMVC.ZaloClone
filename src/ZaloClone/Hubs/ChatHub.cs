@@ -160,24 +160,57 @@ public class ChatHub : Hub
         if (userId == Guid.Empty) return;
 
         var member = await _dbContext.ConversationMembers
-            .FirstOrDefaultAsync(m => m.ConversationId == conversationId && m.UserId == userId && m.LeftAt == null);
+            .Include(m => m.LastReadMessage)
+            .FirstOrDefaultAsync(m =>
+                m.ConversationId == conversationId &&
+                m.UserId == userId &&
+                m.LeftAt == null);
+
         if (member == null) return;
 
-        if (!lastMessageId.HasValue)
-        {
-            lastMessageId = await _dbContext.Messages
-                .Where(m => m.ConversationId == conversationId)
-                .OrderByDescending(m => m.CreatedAt)
-                .Select(m => (Guid?)m.Id)
+        var messages = _dbContext.Messages
+            .Where(m => m.ConversationId == conversationId);
+
+        var message = lastMessageId.HasValue
+            ? await messages.FirstOrDefaultAsync(m => m.Id == lastMessageId.Value)
+            : await messages.OrderByDescending(m => m.CreatedAt)
                 .FirstOrDefaultAsync();
+
+        if (message == null) return;
+
+        // Không cập nhật nếu tin nhắn đã được đọc
+        if (member.LastReadMessageId == message.Id) return;
+
+        // Không cho trạng thái đọc quay về tin nhắn cũ
+        if (member.LastReadMessage != null &&
+            member.LastReadMessage.CreatedAt > message.CreatedAt)
+        {
+            return;
         }
 
-        if (lastMessageId.HasValue)
-        {
-            member.LastReadMessageId = lastMessageId;
-        }
+        member.LastReadMessageId = message.Id;
         member.LastReadAt = DateTimeOffset.UtcNow;
+
         await _dbContext.SaveChangesAsync();
+
+        var memberIds = await _dbContext.ConversationMembers
+            .Where(m => m.ConversationId == conversationId
+                && m.LeftAt == null
+                && m.UserId != userId)
+            .Select(m => m.UserId)
+            .ToListAsync();
+
+        if (memberIds.Count > 0)
+        {
+            await Clients.Groups(memberIds.Select(GetUserGroupName).ToList())
+                .SendAsync("MessageSeen", new
+                {
+                    conversationId,
+                    userId,
+                    lastMessageId = message.Id,
+                    seenAt = member.LastReadAt
+                });
+        }
     }
 
     /// <summary>

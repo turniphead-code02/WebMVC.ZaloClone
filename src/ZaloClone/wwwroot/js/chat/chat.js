@@ -225,6 +225,10 @@ document.addEventListener("DOMContentLoaded", function () {
 
             chatStream.appendChild(row);
             chatStream.scrollTop = chatStream.scrollHeight;
+            if (isSelf) {
+                updateMessageStatus(msg.id, "Đã gửi");
+                restoreMessageSeen(activeConvId);
+            }
 
             if (typingIndicator) {
                 typingIndicator.classList.add("d-none");
@@ -268,7 +272,12 @@ document.addEventListener("DOMContentLoaded", function () {
             }
         }
     });
+    connection.on("MessageSeen", function (data) {
+        if (!data || data.conversationId !== activeConvId) return;
+        if (data.userId === currentUserId) return;
 
+        restoreMessageSeen(activeConvId);
+    });
     // Nhận sự kiện Thu hồi tin nhắn real-time từ Server
     connection.on("MessageRecalled", function (data) {
         const row = document.querySelector(`.msg-row[data-message-id="${data.messageId}"]`);
@@ -372,6 +381,7 @@ document.addEventListener("DOMContentLoaded", function () {
             if (msgData.success && Array.isArray(msgData.data)) {
                 const attachments = attData.success ? (attData.data || []) : [];
                 renderMessagesList(msgData.data, attachments);
+                await restoreMessageSeen(convId);
             }
         } catch (err) {
             console.error("Lỗi đồng bộ tin nhắn:", err);
@@ -434,7 +444,140 @@ document.addEventListener("DOMContentLoaded", function () {
         updatePinnedBanner(pinnedMsg);
         chatStream.scrollTop = chatStream.scrollHeight;
     }
+    let seenRequestId = 0;
 
+    async function restoreMessageSeen(convId) {
+        const requestId = ++seenRequestId;
+
+        try {
+            const res = await fetch(
+                `/Home/GetMessageSeenData?conversationId=${convId}`,
+                { cache: "no-store" }
+            );
+
+            if (!res.ok) return;
+
+            const data = await res.json();
+
+            if (!data.success ||
+                convId !== activeConvId ||
+                requestId !== seenRequestId) return;
+
+            if (!data.lastOwnMessageId) return;
+
+            const rows = chatStream.querySelectorAll(".msg-row.outgoing");
+            const lastOwn = rows[rows.length - 1];
+
+            if (!lastOwn ||
+                lastOwn.dataset.messageId !== data.lastOwnMessageId) return;
+
+            const seenMembers = data.seenMembers || [];
+            const seenCount = seenMembers.length;
+
+            let status = "Đã gửi";
+
+            if (seenCount > 0) {
+                status = data.isGroup
+                    ? `Đã xem (${seenCount})`
+                    : "Đã xem";
+            }
+
+            updateMessageStatus(
+                data.lastOwnMessageId,
+                status,
+                seenMembers
+            );
+
+        } catch (err) {
+            console.error("Lỗi tải trạng thái đã xem:", err);
+        }
+    }
+    function updateMessageStatus(messageId, status, seenMembers = []) {
+    if (!chatStream) return;
+
+    const row = chatStream.querySelector(
+        `.msg-row.outgoing[data-message-id="${messageId}"]`
+    );
+
+    if (!row) return;
+
+    chatStream.querySelectorAll(".message-seen-status")
+        .forEach(el => el.remove());
+
+    const statusEl = document.createElement("div");
+    statusEl.className = "message-seen-status";
+
+    statusEl.style.cssText =
+        "font-size: 11px; color: #6b7280; text-align: right; margin-top: 3px;";
+
+    statusEl.textContent = status;
+
+    if (seenMembers.length > 0) {
+        statusEl.style.cursor = "pointer";
+
+        statusEl.addEventListener("click", function () {
+            showSeenMembers(seenMembers);
+        });
+    }
+
+    row.querySelector(".msg-bubble-wrap")?.appendChild(statusEl);
+}
+    function showSeenMembers(members) {
+        let modal = document.getElementById("seenMembersModal");
+
+        if (!modal) {
+            modal = document.createElement("div");
+            modal.id = "seenMembersModal";
+            modal.className = "modal fade";
+            modal.tabIndex = -1;
+
+            modal.innerHTML = `
+            <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
+                <div class="modal-content">
+                    <div class="modal-header">
+                        <h5 class="modal-title"></h5>
+                        <button type="button" class="btn-close"
+                            data-bs-dismiss="modal"></button>
+                    </div>
+                    <div class="modal-body"></div>
+                </div>
+            </div>`;
+
+            document.body.appendChild(modal);
+        }
+
+        modal.querySelector(".modal-title").textContent =
+            `Đã xem (${members.length})`;
+
+        modal.querySelector(".modal-body").innerHTML =
+            members.map(m => {
+                const name = m.displayName || "Thành viên";
+
+                const avatar = m.avatarUrl
+                    ? `<img src="${escapeHtml(m.avatarUrl)}" class="avatar-img">`
+                    : escapeHtml(name.charAt(0).toUpperCase());
+
+                const time = m.lastReadAt
+                    ? new Date(m.lastReadAt).toLocaleString("vi-VN")
+                    : "";
+
+                return `
+                <div class="d-flex align-items-center gap-3 py-3 border-bottom">
+                    <div class="member-avatar flex-shrink-0">
+                        ${avatar}
+                    </div>
+                    <div class="flex-grow-1">
+                        <div class="fw-semibold">${escapeHtml(name)}</div>
+                        <div class="text-muted small">
+                            Đọc gần nhất: ${time}
+                        </div>
+                    </div>
+                    <i class="bi bi-check-all text-success"></i>
+                </div>`;
+            }).join("");
+
+        bootstrap.Modal.getOrCreateInstance(modal).show();
+    }
     function buildMessageRow(msg) {
         const initials = msg.senderName ? msg.senderName.split(" ").map(n => n[0]).slice(-2).join("") : "U";
         let bubbleContent = escapeHtml(msg.content);

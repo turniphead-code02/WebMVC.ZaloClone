@@ -61,6 +61,10 @@ public class MemberDto
     public string Role { get; set; } = "Member";
     public string Bio { get; set; } = string.Empty;
     public bool IsOnline { get; set; }
+
+    public Guid? LastReadMessageId { get; set; }
+    public DateTimeOffset? LastReadAt { get; set; }
+    public DateTimeOffset? LastReadMessageCreatedAt { get; set; }
 }
 
 public class AttachmentDto
