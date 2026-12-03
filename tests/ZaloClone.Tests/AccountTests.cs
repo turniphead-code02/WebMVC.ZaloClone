@@ -1,4 +1,15 @@
 using System.Net;
+using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using ZaloClone.Data;
+using ZaloClone.Infrastructure;
+using ZaloClone.Models.Entities;
+using ZaloClone.Services;
+using ZaloClone.Services.Account;
+using ZaloClone.Services.Storage;
 using ZaloClone.Tests.Infrastructure;
 using static ZaloClone.Tests.Infrastructure.TestHelpers;
 
@@ -105,6 +116,83 @@ public class AccountTests(ZaloAppFactory factory)
         Assert.NotEqual(HttpStatusCode.Redirect, final.StatusCode);
     }
 
+    [Fact(DisplayName = "ACC-22 Trang đăng ký không hiển thị 2 ô nhập mật khẩu")]
+    public async Task Register_Page_DoesNotRenderPasswordInputs()
+    {
+        var client = factory.CreateClient();
+
+        var response = await client.GetAsync("/Account/Register");
+        var html = WebUtility.HtmlDecode(await response.Content.ReadAsStringAsync());
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.DoesNotContain("name=\"Password\"", html);
+        Assert.DoesNotContain("name=\"ConfirmPassword\"", html);
+        Assert.Contains("tự động tạo mật khẩu", html);
+    }
+
+    [Fact(DisplayName = "ACC-23 Đăng ký khi gửi email lỗi thì báo rõ và không tạo tài khoản dở dang")]
+    public async Task Register_WhenEmailFails_ShowsErrorAndDoesNotCreateUser()
+    {
+        var client = factory.CreateNoRedirectClient();
+        var token = await GetAntiForgeryTokenAsync(client, "/Account/Register");
+        var email = $"fail-mail-{Guid.NewGuid():N}@zalo.local";
+
+        var response = await client.PostAsync("/Account/Register", new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["DisplayName"] = "Người Dùng Lỗi Mail",
+            ["DateOfBirth"] = "2004-05-10",
+            ["Email"] = email,
+            ["__RequestVerificationToken"] = token
+        }));
+        var html = WebUtility.HtmlDecode(await response.Content.ReadAsStringAsync());
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Contains("Tài khoản chưa được tạo", html);
+
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        Assert.False(await db.Users.AnyAsync(u => u.Email == email));
+    }
+
+    [Fact(DisplayName = "ACC-24 Đăng ký thành công tự sinh mật khẩu, gửi mail và bắt buộc đổi mật khẩu")]
+    public async Task RegisterAsync_WhenEmailSucceeds_GeneratesPasswordSendsMailAndRequiresPasswordChange()
+    {
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var passwordHasher = scope.ServiceProvider.GetRequiredService<IPasswordHasher<User>>();
+        var fileStorageService = scope.ServiceProvider.GetRequiredService<IFileStorageService>();
+        var env = scope.ServiceProvider.GetRequiredService<IWebHostEnvironment>();
+        var fakeEmail = new FakeEmailSender();
+
+        var service = new AccountService(db, passwordHasher, fileStorageService, env, fakeEmail);
+        var email = $"auto-pwd-{Guid.NewGuid():N}@zalo.local";
+
+        var result = await service.RegisterAsync(new RegisterViewModel
+        {
+            DisplayName = "Người Dùng Tự Sinh Mật Khẩu",
+            Email = email,
+            DateOfBirth = new DateTime(2004, 5, 10)
+        });
+
+        Assert.True(result.Success, result.Message);
+        Assert.NotNull(result.Data);
+        Assert.True(result.Data!.MustChangePassword);
+        Assert.Equal(email, fakeEmail.LastToEmail);
+        Assert.True(fakeEmail.LastContainsSensitiveSecret);
+
+        var match = Regex.Match(fakeEmail.LastHtmlBody, @"<strong style='font-size:18px;color:#0068ff;'>(.*?)</strong>");
+        Assert.True(match.Success, "Không tìm thấy mật khẩu tạm thời trong nội dung email");
+
+        var generatedPassword = WebUtility.HtmlDecode(match.Groups[1].Value);
+        var (isValidPolicy, _) = PasswordPolicy.Validate(generatedPassword);
+        Assert.True(isValidPolicy);
+
+        var client = factory.CreateNoRedirectClient();
+        var loginResponse = await PostLoginAsync(client, email, generatedPassword);
+        Assert.Equal(HttpStatusCode.Redirect, loginResponse.StatusCode);
+        Assert.Contains("/Profile/ChangePassword", loginResponse.Headers.Location?.OriginalString);
+    }
+
     private async Task<string> RequestOtpAsync(string email)
     {
         var client = factory.CreateClient();
@@ -115,7 +203,7 @@ public class AccountTests(ZaloAppFactory factory)
             ["__RequestVerificationToken"] = token
         }));
         var resetHtml = WebUtility.HtmlDecode(await resetPage.Content.ReadAsStringAsync());
-        var otpMatch = System.Text.RegularExpressions.Regex.Match(resetHtml, @"là: (\d{6})");
+        var otpMatch = Regex.Match(resetHtml, @"là: (\d{6})");
         Assert.True(otpMatch.Success, "Không đọc được OTP trên trang Đặt lại mật khẩu");
         return otpMatch.Groups[1].Value;
     }
@@ -132,5 +220,25 @@ public class AccountTests(ZaloAppFactory factory)
             ["ConfirmNewPassword"] = Password,
             ["__RequestVerificationToken"] = token
         }));
+    }
+
+    private sealed class FakeEmailSender : IEmailSender
+    {
+        public string LastToEmail { get; private set; } = string.Empty;
+        public string LastHtmlBody { get; private set; } = string.Empty;
+        public bool LastContainsSensitiveSecret { get; private set; }
+
+        public Task<bool> SendEmailAsync(
+            string toEmail,
+            string subject,
+            string htmlBody,
+            bool containsSensitiveSecret = false,
+            CancellationToken cancellationToken = default)
+        {
+            LastToEmail = toEmail;
+            LastHtmlBody = htmlBody;
+            LastContainsSensitiveSecret = containsSensitiveSecret;
+            return Task.FromResult(true);
+        }
     }
 }
