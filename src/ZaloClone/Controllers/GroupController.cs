@@ -92,6 +92,25 @@ public class GroupController : Controller
         return Json(result);
     }
 
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> Disband([FromBody] DisbandGroupRequest request)
+    {
+        var userId = User.GetUserId();
+        if (request == null || request.GroupId == Guid.Empty)
+        {
+            return BadRequest(ApiResponse.Fail("Mã nhóm không hợp lệ."));
+        }
+
+        var result = await _groupService.DisbandGroupAsync(request.GroupId, userId);
+        if (!result.Success)
+        {
+            return BadRequest(result);
+        }
+
+        return Json(result);
+    }
+
     [HttpGet]
     public async Task<IActionResult> Details(Guid groupId)
     {
@@ -131,6 +150,11 @@ public class RemoveMemberRequest
 {
     public Guid GroupId { get; set; }
     public Guid MemberId { get; set; }
+}
+
+public class DisbandGroupRequest
+{
+    public Guid GroupId { get; set; }
 }
 
 public class LeaveGroupRequest

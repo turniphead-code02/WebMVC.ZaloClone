@@ -16,6 +16,9 @@ namespace ZaloClone.Services.Group;
 
 public class GroupService : IGroupService
 {
+    /// <summary>Số thành viên tối thiểu ngoài người tạo khi tạo nhóm (tổng cộng ≥ 3).</summary>
+    public const int MinOtherMembersOnCreate = 2;
+
     private readonly AppDbContext _context;
     private readonly IFileStorageService _storageService;
     private readonly IHubContext<ChatHub> _hubContext;
@@ -44,6 +47,16 @@ public class GroupService : IGroupService
         if (creator == null)
         {
             return ApiResponse<GroupDetailDto>.Fail("Người tạo nhóm không hợp lệ.");
+        }
+
+        // Mục 11: Nhóm phải có ít nhất 3 thành viên (người tạo + tối thiểu 2 người khác).
+        // Chỉ tính những người tồn tại, chưa bị xóa, là bạn bè và không có quan hệ chặn với người tạo.
+        var candidateIds = (memberIds ?? new List<Guid>()).Distinct().Where(id => id != creatorId).ToList();
+        var eligibleIds = await FilterEligibleInviteesAsync(creatorId, candidateIds);
+        if (eligibleIds.Count < MinOtherMembersOnCreate)
+        {
+            return ApiResponse<GroupDetailDto>.Fail(
+                $"Nhóm cần ít nhất 3 thành viên (bạn và tối thiểu {MinOtherMembersOnCreate} người bạn khác). Hiện chỉ có {eligibleIds.Count} người hợp lệ được chọn.");
         }
 
         string? avatarUrl = null;
@@ -88,9 +101,8 @@ public class GroupService : IGroupService
         };
 
         // Thêm các thành viên được chọn
-        var validMemberIds = memberIds.Distinct().Where(id => id != creatorId).ToList();
         var existingUsers = await _context.Users
-            .Where(u => validMemberIds.Contains(u.Id) && !u.IsDeleted)
+            .Where(u => eligibleIds.Contains(u.Id) && !u.IsDeleted)
             .ToListAsync();
 
         foreach (var user in existingUsers)
@@ -163,11 +175,16 @@ public class GroupService : IGroupService
             return ApiResponse.Fail("Không tìm thấy nhóm trò chuyện.");
         }
 
-        var isActorMember = await _context.ConversationMembers
-            .AnyAsync(m => m.ConversationId == groupId && m.UserId == actorId && m.LeftAt == null);
-        if (!isActorMember)
+        // Mục 16: Chỉ trưởng nhóm (Role == "Admin") mới được thêm thành viên
+        var actorMember = await _context.ConversationMembers
+            .FirstOrDefaultAsync(m => m.ConversationId == groupId && m.UserId == actorId && m.LeftAt == null);
+        if (actorMember == null)
         {
             return ApiResponse.Fail("Bạn không phải thành viên của nhóm này.");
+        }
+        if (actorMember.Role != "Admin")
+        {
+            return ApiResponse.Fail("Chỉ trưởng nhóm mới có quyền thêm thành viên.");
         }
 
         var actor = await _context.Users.FindAsync(actorId);
@@ -176,19 +193,43 @@ public class GroupService : IGroupService
             .Select(m => m.UserId)
             .ToListAsync();
 
-        var toAddIds = newMemberIds.Distinct().Except(currentMemberIds).ToList();
+        var toAddIds = (newMemberIds ?? new List<Guid>()).Distinct()
+            .Where(id => id != actorId)
+            .Except(currentMemberIds)
+            .ToList();
         if (!toAddIds.Any())
         {
             return ApiResponse.Fail("Các thành viên này đã có trong nhóm.");
         }
 
+        // Người được thêm phải là bạn bè của trưởng nhóm và không có quan hệ chặn
+        var eligibleIds = await FilterEligibleInviteesAsync(actorId, toAddIds);
+        if (!eligibleIds.Any())
+        {
+            return ApiResponse.Fail("Chỉ có thể thêm bạn bè chưa bị chặn vào nhóm.");
+        }
+
         var usersToAdd = await _context.Users
-            .Where(u => toAddIds.Contains(u.Id) && !u.IsDeleted)
+            .Where(u => eligibleIds.Contains(u.Id) && !u.IsDeleted)
+            .ToListAsync();
+
+        // Người từng rời / bị xóa khỏi nhóm: kích hoạt lại bản ghi cũ thay vì tạo trùng
+        var previousRecords = await _context.ConversationMembers
+            .Where(m => m.ConversationId == groupId && eligibleIds.Contains(m.UserId) && m.LeftAt != null)
             .ToListAsync();
 
         var now = DateTimeOffset.UtcNow;
         foreach (var user in usersToAdd)
         {
+            var previous = previousRecords.FirstOrDefault(m => m.UserId == user.Id);
+            if (previous != null)
+            {
+                previous.LeftAt = null;
+                previous.Role = "Member";
+                previous.JoinedAt = now;
+                continue;
+            }
+
             _context.ConversationMembers.Add(new ConversationMember
             {
                 Id = Guid.NewGuid(),
@@ -215,7 +256,15 @@ public class GroupService : IGroupService
 
         await _context.SaveChangesAsync();
 
-        await _hubContext.Clients.Group(ChatHub.GetConversationGroupName(groupId))
+        // Gửi theo nhóm user (không theo nhóm conv) để thành viên mới — kết nối của họ
+        // chưa nằm trong group "conv:{id}" — cũng nhận được ngay không cần F5.
+        var addedIds = usersToAdd.Select(u => u.Id).ToList();
+        var allMemberGroups = currentMemberIds.Concat(addedIds)
+            .Distinct()
+            .Select(ChatHub.GetUserGroupName)
+            .ToList();
+
+        await _hubContext.Clients.Groups(allMemberGroups)
             .SendAsync("ReceiveMessage", new
             {
                 id = sysMsg.Id,
@@ -227,7 +276,20 @@ public class GroupService : IGroupService
                 createdAt = sysMsg.CreatedAt.ToString("HH:mm")
             });
 
-        return ApiResponse.Ok("Đã thêm thành viên vào nhóm.");
+        // Thành viên mới thấy nhóm xuất hiện ở Cột 2 ngay lập tức
+        await _hubContext.Clients.Groups(addedIds.Select(ChatHub.GetUserGroupName).ToList())
+            .SendAsync("GroupCreated", new
+            {
+                groupId = group.Id,
+                title = group.Title,
+                avatarUrl = group.AvatarUrl,
+                lastMessage = sysMsg.Content
+            });
+
+        var skipped = toAddIds.Count - usersToAdd.Count;
+        return ApiResponse.Ok(skipped > 0
+            ? $"Đã thêm {usersToAdd.Count} thành viên. Bỏ qua {skipped} người không phải bạn bè hoặc đã bị chặn."
+            : "Đã thêm thành viên vào nhóm.");
     }
 
     public async Task<ApiResponse> RemoveMemberAsync(Guid groupId, Guid actorId, Guid memberId)
@@ -374,6 +436,88 @@ public class GroupService : IGroupService
         }
 
         return ApiResponse.Ok("Bạn đã rời khỏi nhóm.");
+    }
+
+    /// <summary>
+    /// Mục 17: Giải tán nhóm — chỉ trưởng nhóm.
+    /// Cách lưu trữ (không cần migration): đánh dấu LeftAt cho TẤT CẢ thành viên + 1 tin nhắn hệ thống.
+    /// Vì mọi kiểm tra quyền gửi tin / xem tin / tải file đều yêu cầu LeftAt == null nên sau khi giải tán
+    /// không ai gửi tin hay tải file của nhóm được nữa, và nhóm biến mất khỏi Cột 2.
+    /// </summary>
+    public async Task<ApiResponse> DisbandGroupAsync(Guid groupId, Guid actorId)
+    {
+        var group = await _context.Conversations.FirstOrDefaultAsync(c => c.Id == groupId && c.IsGroup);
+        if (group == null) return ApiResponse.Fail("Không tìm thấy nhóm trò chuyện.");
+
+        var activeMembers = await _context.ConversationMembers
+            .Where(m => m.ConversationId == groupId && m.LeftAt == null)
+            .ToListAsync();
+
+        var actorMember = activeMembers.FirstOrDefault(m => m.UserId == actorId);
+        if (actorMember == null || actorMember.Role != "Admin")
+        {
+            return ApiResponse.Fail("Chỉ trưởng nhóm mới có quyền giải tán nhóm.");
+        }
+
+        var actor = await _context.Users.FindAsync(actorId);
+        var now = DateTimeOffset.UtcNow;
+
+        var sysMsg = new Message
+        {
+            Id = Guid.NewGuid(),
+            ConversationId = groupId,
+            SenderId = actorId,
+            Content = $"{actor?.DisplayName ?? "Trưởng nhóm"} đã giải tán nhóm.",
+            MessageType = "System",
+            CreatedAt = now
+        };
+        _context.Messages.Add(sysMsg);
+        group.LastMessageId = sysMsg.Id;
+        group.UpdatedAt = now;
+
+        foreach (var m in activeMembers)
+        {
+            m.LeftAt = now;
+        }
+
+        await _context.SaveChangesAsync();
+
+        var memberGroups = activeMembers.Select(m => ChatHub.GetUserGroupName(m.UserId)).ToList();
+        await _hubContext.Clients.Groups(memberGroups)
+            .SendAsync("GroupDisbanded", new { conversationId = groupId });
+
+        _logger.LogInformation("Group {GroupId} disbanded by {ActorId}", groupId, actorId);
+        return ApiResponse.Ok("Đã giải tán nhóm.");
+    }
+
+    /// <summary>
+    /// Lọc danh sách người được mời: chỉ giữ những người tồn tại, chưa bị xóa,
+    /// là bạn bè của <paramref name="inviterId"/> và không có quan hệ chặn (2 chiều).
+    /// </summary>
+    private async Task<List<Guid>> FilterEligibleInviteesAsync(Guid inviterId, List<Guid> candidateIds)
+    {
+        if (candidateIds.Count == 0) return new List<Guid>();
+
+        var friendIds = await _context.Friendships
+            .Where(f => (f.UserId1 == inviterId && candidateIds.Contains(f.UserId2))
+                     || (f.UserId2 == inviterId && candidateIds.Contains(f.UserId1)))
+            .Select(f => f.UserId1 == inviterId ? f.UserId2 : f.UserId1)
+            .ToListAsync();
+
+        var blockedIds = await _context.UserBlocks
+            .Where(b => (b.BlockerId == inviterId && candidateIds.Contains(b.BlockedId))
+                     || (b.BlockedId == inviterId && candidateIds.Contains(b.BlockerId)))
+            .Select(b => b.BlockerId == inviterId ? b.BlockedId : b.BlockerId)
+            .ToListAsync();
+
+        var activeUserIds = await _context.Users
+            .Where(u => candidateIds.Contains(u.Id) && !u.IsDeleted)
+            .Select(u => u.Id)
+            .ToListAsync();
+
+        return candidateIds
+            .Where(id => friendIds.Contains(id) && !blockedIds.Contains(id) && activeUserIds.Contains(id))
+            .ToList();
     }
 
     public async Task<ApiResponse<GroupDetailDto>> GetGroupDetailsAsync(Guid groupId, Guid userId)
