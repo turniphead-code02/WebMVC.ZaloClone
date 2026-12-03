@@ -6,6 +6,7 @@ using ZaloClone.Data;
 using ZaloClone.Hubs;
 using ZaloClone.Infrastructure;
 using ZaloClone.Models.Entities;
+using ZaloClone.Services;
 using ZaloClone.Services.Account;
 using ZaloClone.Services.Admin;
 using ZaloClone.Services.Chat;
@@ -94,6 +95,7 @@ builder.Services.AddAuthorization();
 // 3. Đăng ký Services dùng chung
 builder.Services.AddScoped<IPasswordHasher<User>, PasswordHasher<User>>();
 builder.Services.AddScoped<IFileStorageService, LocalFileStorageService>();
+builder.Services.AddScoped<IEmailSender, SmtpEmailSender>();
 
 // Cặp 1: Dịch vụ tài khoản & trang cá nhân
 builder.Services.AddScoped<IAccountService, AccountService>();

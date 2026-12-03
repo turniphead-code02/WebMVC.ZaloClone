@@ -91,12 +91,6 @@ public class AccountService : IAccountService
             return ApiResponse<User>.Fail("Tên hiển thị không được để trống.");
         }
 
-        var (isPwdValid, pwdError) = PasswordPolicy.Validate(model.Password);
-        if (!isPwdValid)
-        {
-            return ApiResponse<User>.Fail(pwdError ?? "Mật khẩu chưa đạt yêu cầu bảo mật.");
-        }
-
         string? phone = null;
         if (!string.IsNullOrWhiteSpace(model.PhoneNumber))
         {
@@ -117,6 +111,12 @@ public class AccountService : IAccountService
             return ApiResponse<User>.Fail("Số điện thoại này đã được sử dụng bởi tài khoản khác.");
         }
 
+        if (_emailSender == null)
+        {
+            return ApiResponse<User>.Fail("Hệ thống gửi email chưa được cấu hình. Tài khoản chưa được tạo, vui lòng liên hệ quản trị viên.");
+        }
+
+        var generatedPassword = GenerateRandomPassword(12);
         var now = DateTimeOffset.UtcNow;
         var user = new User
         {
@@ -124,13 +124,34 @@ public class AccountService : IAccountService
             Email = email,
             PhoneNumber = phone,
             DisplayName = displayName,
+            MustChangePassword = true,
             SecurityStamp = Guid.NewGuid(),
             Role = "User",
             LastActiveAt = now,
             CreatedAt = now,
             UpdatedAt = now
         };
-        user.PasswordHash = _passwordHasher.HashPassword(user, model.Password);
+        user.PasswordHash = _passwordHasher.HashPassword(user, generatedPassword);
+
+        var subject = "[ZaloClone] Thông tin mật khẩu đăng nhập tài khoản mới";
+        var htmlBody = $"<p>Xin chào <strong>{System.Net.WebUtility.HtmlEncode(user.DisplayName)}</strong>,</p>"
+                     + "<p>Tài khoản ZaloClone của bạn đã được đăng ký thành công.</p>"
+                     + $"<p>Email đăng nhập: <strong>{System.Net.WebUtility.HtmlEncode(user.Email)}</strong></p>"
+                     + $"<p>Mật khẩu tạm thời của bạn là: <strong style='font-size:18px;color:#0068ff;'>{System.Net.WebUtility.HtmlEncode(generatedPassword)}</strong></p>"
+                     + "<p>Vui lòng đăng nhập và đổi sang mật khẩu mới ngay trong lần đăng nhập đầu tiên.</p>";
+
+        try
+        {
+            var sent = await _emailSender.SendEmailAsync(user.Email, subject, htmlBody, containsSensitiveSecret: true);
+            if (!sent)
+            {
+                return ApiResponse<User>.Fail("Hệ thống gửi email chưa được cấu hình SMTP nên không thể gửi mật khẩu. Tài khoản chưa được tạo, vui lòng kiểm tra cấu hình email.");
+            }
+        }
+        catch
+        {
+            return ApiResponse<User>.Fail("Không thể gửi email chứa mật khẩu tới địa chỉ của bạn. Tài khoản chưa được tạo, vui lòng kiểm tra lại email hoặc thử lại sau.");
+        }
 
         _db.Users.Add(user);
         await _db.SaveChangesAsync();
@@ -140,7 +161,7 @@ public class AccountService : IAccountService
             await SaveBirthDateAsync(user.Id, model.DateOfBirth.Value);
         }
 
-        return ApiResponse<User>.Ok(user, "Đăng ký tài khoản thành công! Chào mừng bạn đến với ZaloClone.");
+        return ApiResponse<User>.Ok(user, $"Mật khẩu đã được gửi tới email {user.Email}. Vui lòng kiểm tra hộp thư để đăng nhập.");
     }
 
     public async Task<ApiResponse<User>> ValidateLoginAsync(LoginViewModel model)
@@ -722,16 +743,6 @@ public class RegisterViewModel
     [Required(ErrorMessage = "Vui lòng chọn ngày sinh.")]
     [DataType(DataType.Date)]
     public DateTime? DateOfBirth { get; set; }
-
-    [Required(ErrorMessage = "Vui lòng nhập mật khẩu.")]
-    [StrongPassword]
-    [DataType(DataType.Password)]
-    public string Password { get; set; } = string.Empty;
-
-    [Required(ErrorMessage = "Vui lòng xác nhận mật khẩu.")]
-    [DataType(DataType.Password)]
-    [Compare(nameof(Password), ErrorMessage = "Mật khẩu xác nhận không khớp.")]
-    public string ConfirmPassword { get; set; } = string.Empty;
 }
 
 public class LoginViewModel

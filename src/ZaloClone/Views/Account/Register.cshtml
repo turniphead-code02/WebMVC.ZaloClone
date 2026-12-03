@@ -234,17 +234,10 @@
 				</div>
 				<span asp-validation-for="PhoneNumber" class="text-danger small d-block mb-2"></span>
 
-				<div class="zalo-input-group">
-					<span class="zalo-input-icon"><i class="bi bi-lock-fill"></i></span>
-					<input asp-for="Password" class="zalo-input" placeholder="Mật khẩu (ít nhất 6 ký tự)" />
+				<div class="alert alert-info d-flex align-items-start gap-2 py-2 px-3 small mb-3">
+					<i class="bi bi-info-circle-fill mt-1"></i>
+					<span>Hệ thống sẽ tự động tạo mật khẩu bảo mật và gửi tới email đăng ký của bạn.</span>
 				</div>
-				<span asp-validation-for="Password" class="text-danger small d-block mb-2"></span>
-
-				<div class="zalo-input-group">
-					<span class="zalo-input-icon"><i class="bi bi-shield-lock-fill"></i></span>
-					<input asp-for="ConfirmPassword" class="zalo-input" placeholder="Nhập lại mật khẩu xác nhận" />
-				</div>
-				<span asp-validation-for="ConfirmPassword" class="text-danger small d-block mb-2"></span>
 
 				<button type="submit" class="btn-zalo-primary">Đăng ký tài khoản</button>
 			</form>
@@ -257,11 +250,11 @@
 	</div>
 
 	<script>
-			setTimeout(function () {
-				document.querySelectorAll('.zalo-toast-item').forEach(function (el) {
+			setTimeout(function() {
+				document.querySelectorAll('.zalo-toast-item').forEach(function(el) {
 					el.style.transition = 'opacity 0.4s ease';
 					el.style.opacity = '0';
-					setTimeout(function () { el.remove(); }, 400);
+					setTimeout(function() { el.remove(); }, 400);
 				});
 			}, 4500);
 	</script>

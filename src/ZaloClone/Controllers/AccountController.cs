@@ -90,9 +90,9 @@ public class AccountController : Controller
             return View(model);
         }
 
-        await _accountService.SignInUserAsync(HttpContext, result.Data, isPersistent: false);
-        TempData["SuccessMessage"] = "Đăng ký tài khoản thành công! Chào mừng bạn đến với ZaloClone.";
-        return RedirectToAction("Index", "Home");
+        TempData["SuccessMessage"] = result.Message
+            ?? $"Mật khẩu đã được gửi tới email {result.Data.Email}. Vui lòng kiểm tra hộp thư để đăng nhập.";
+        return RedirectToAction(nameof(Login));
     }
 
     // 2. ĐĂNG NHẬP (/Account/Login)
