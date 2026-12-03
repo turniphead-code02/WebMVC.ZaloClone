@@ -269,28 +269,110 @@ public class GroupService : IGroupService
         return ApiResponse.Ok("Đã xóa thành viên khỏi nhóm.");
     }
 
-    public async Task<ApiResponse> LeaveGroupAsync(Guid groupId, Guid memberId)
+    public async Task<ApiResponse> LeaveGroupAsync(Guid groupId, Guid memberId, Guid? newAdminUserId = null)
     {
+        var group = await _context.Conversations.FirstOrDefaultAsync(c => c.Id == groupId && c.IsGroup);
+        if (group == null) return ApiResponse.Fail("Không tìm thấy nhóm trò chuyện.");
+
         var member = await _context.ConversationMembers
             .Include(m => m.User)
             .FirstOrDefaultAsync(m => m.ConversationId == groupId && m.UserId == memberId && m.LeftAt == null);
 
         if (member == null) return ApiResponse.Fail("Bạn không phải thành viên nhóm này.");
 
-        member.LeftAt = DateTimeOffset.UtcNow;
+        var now = DateTimeOffset.UtcNow;
+        ConversationMember? promotedMember = null;
 
-        var sysMsg = new Message
+        if (member.Role == "Admin")
+        {
+            var remainingMembers = await _context.ConversationMembers
+                .Include(m => m.User)
+                .Where(m => m.ConversationId == groupId && m.UserId != memberId && m.LeftAt == null)
+                .OrderBy(m => m.JoinedAt)
+                .ToListAsync();
+
+            if (!remainingMembers.Any())
+            {
+                return ApiResponse.Fail("Bạn là người cuối cùng trong nhóm. Vui lòng giải tán nhóm thay vì rời nhóm.");
+            }
+
+            if (newAdminUserId.HasValue && newAdminUserId.Value != Guid.Empty)
+            {
+                promotedMember = remainingMembers.FirstOrDefault(m => m.UserId == newAdminUserId.Value);
+                if (promotedMember == null)
+                {
+                    return ApiResponse.Fail("Người được chọn nhận quyền trưởng nhóm không hợp lệ hoặc không còn trong nhóm.");
+                }
+            }
+            else
+            {
+                // Tự động chuyển cho thành viên vào sớm nhất
+                promotedMember = remainingMembers.First();
+            }
+
+            promotedMember.Role = "Admin";
+            member.Role = "Member";
+        }
+
+        member.LeftAt = now;
+
+        var leaveMsg = new Message
         {
             Id = Guid.NewGuid(),
             ConversationId = groupId,
             SenderId = memberId,
             Content = $"{member.User.DisplayName} đã rời khỏi nhóm.",
             MessageType = "System",
-            CreatedAt = DateTimeOffset.UtcNow
+            CreatedAt = now
         };
-        _context.Messages.Add(sysMsg);
+        _context.Messages.Add(leaveMsg);
+        group.LastMessageId = leaveMsg.Id;
+        group.UpdatedAt = now;
+
+        Message? promoteMsg = null;
+        if (promotedMember != null)
+        {
+            promoteMsg = new Message
+            {
+                Id = Guid.NewGuid(),
+                ConversationId = groupId,
+                SenderId = promotedMember.UserId,
+                Content = $"{promotedMember.User.DisplayName} đã trở thành trưởng nhóm.",
+                MessageType = "System",
+                CreatedAt = now.AddSeconds(1)
+            };
+            _context.Messages.Add(promoteMsg);
+            group.LastMessageId = promoteMsg.Id;
+        }
 
         await _context.SaveChangesAsync();
+
+        var convGroupName = ChatHub.GetConversationGroupName(groupId);
+        await _hubContext.Clients.Group(convGroupName).SendAsync("ReceiveMessage", new
+        {
+            id = leaveMsg.Id,
+            conversationId = groupId,
+            senderId = memberId,
+            senderName = "Hệ thống",
+            content = leaveMsg.Content,
+            messageType = "System",
+            createdAt = leaveMsg.CreatedAt.ToString("HH:mm")
+        });
+
+        if (promoteMsg != null)
+        {
+            await _hubContext.Clients.Group(convGroupName).SendAsync("ReceiveMessage", new
+            {
+                id = promoteMsg.Id,
+                conversationId = groupId,
+                senderId = promotedMember!.UserId,
+                senderName = "Hệ thống",
+                content = promoteMsg.Content,
+                messageType = "System",
+                createdAt = promoteMsg.CreatedAt.ToString("HH:mm")
+            });
+        }
+
         return ApiResponse.Ok("Bạn đã rời khỏi nhóm.");
     }
 

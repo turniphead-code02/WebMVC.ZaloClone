@@ -292,9 +292,9 @@
 						<h6 class="section-title">Team Members</h6>
 						<span class="section-badge" id="directoryMemberCount">@(activeConv?.Members.Count ?? 0)</span>
 					</div>
-					<button type="button" id="btnOpenAddMembers" class="btn btn-sm btn-outline-primary rounded-pill py-0 px-2 @(activeConv?.IsGroup == true ? "" : "d-none")" data-bs-toggle="modal" data-bs-target="#addGroupMembersModal" title="Thêm thành viên vào nhóm">
-						<i class="bi bi-person-plus"></i> Thêm
-					</button>
+                    <button type="button" id="btnOpenAddMembers" class="btn btn-sm btn-outline-primary rounded-pill py-0 px-2 @(activeConv?.IsGroup == true && activeConv?.IsCurrentUserAdmin == true ? "" : "d-none")" data-bs-toggle="modal" data-bs-target="#addGroupMembersModal" title="Thêm thành viên vào nhóm">
+                        <i class="bi bi-person-plus"></i> Thêm
+                    </button>
 				</div>
 				<div class="member-list" id="directoryMemberList">
 					@if (activeConv?.Members.Any() == true)

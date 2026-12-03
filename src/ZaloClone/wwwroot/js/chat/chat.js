@@ -888,7 +888,7 @@ document.addEventListener("DOMContentLoaded", function () {
 
         const btnOpenAddMembers = document.getElementById("btnOpenAddMembers");
         const groupActionsBar = document.getElementById("groupActionsBar");
-        if (btnOpenAddMembers) btnOpenAddMembers.classList.toggle("d-none", !data.isGroup);
+        if (btnOpenAddMembers) btnOpenAddMembers.classList.toggle("d-none", !(data.isGroup && data.isCurrentUserAdmin));
         if (groupActionsBar) groupActionsBar.classList.toggle("d-none", !data.isGroup);
 
         const memberList = document.getElementById("directoryMemberList");
@@ -1133,12 +1133,71 @@ document.addEventListener("DOMContentLoaded", function () {
     if (btnLeaveGroup) {
         btnLeaveGroup.addEventListener("click", async function () {
             if (!activeConvId) return;
-            if (!confirm("Bạn có chắc chắn muốn rời khỏi nhóm này?")) return;
+
+            let isCurrentAdmin = false;
+            let otherMembers = [];
+
+            try {
+                const detailRes = await fetch(`/Group/Details?groupId=${activeConvId}`);
+                const detailData = await detailRes.json();
+                if (detailData.success && detailData.data && Array.isArray(detailData.data.members)) {
+                    const sortedMembers = [...detailData.data.members].sort((a, b) =>
+                        new Date(a.joinedAt || 0) - new Date(b.joinedAt || 0)
+                    );
+                    const me = sortedMembers.find(m => m.userId && m.userId.toLowerCase() === String(currentUserId).toLowerCase());
+                    isCurrentAdmin = me?.role === "Admin";
+                    otherMembers = sortedMembers.filter(m => m.userId && m.userId.toLowerCase() !== String(currentUserId).toLowerCase());
+                }
+            } catch (err) {
+                console.error("Không lấy được chi tiết nhóm trước khi rời:", err);
+            }
+
+            let chosenNewAdminId = null;
+
+            if (isCurrentAdmin) {
+                if (otherMembers.length === 0) {
+                    alert("Bạn là người cuối cùng trong nhóm. Vui lòng sử dụng chức năng Giải tán nhóm thay vì Rời nhóm.");
+                    return;
+                }
+
+                // Cho phép chọn người nhận quyền trưởng nhóm (mặc định là người vào sớm nhất)
+                const optionsText = otherMembers
+                    .map((m, idx) => `${idx + 1}. ${m.displayName || m.userId}${idx === 0 ? " (vào sớm nhất)" : ""}`)
+                    .join("\n");
+
+                const inputChoice = prompt(
+                    `Bạn đang là trưởng nhóm. Vui lòng chọn người nhận quyền trưởng nhóm trước khi rời:\n` +
+                    `(Để trống hoặc nhấn OK để tự chuyển cho người vào sớm nhất)\n\n${optionsText}`,
+                    "1"
+                );
+
+                if (inputChoice === null) {
+                    return; // Người dùng bấm Cancel
+                }
+
+                const trimmed = inputChoice.trim();
+                if (trimmed !== "") {
+                    const index = parseInt(trimmed, 10) - 1;
+                    if (isNaN(index) || index < 0 || index >= otherMembers.length) {
+                        alert("Lựa chọn không hợp lệ.");
+                        return;
+                    }
+                    chosenNewAdminId = otherMembers[index].userId;
+                } else {
+                    chosenNewAdminId = otherMembers[0].userId;
+                }
+            } else {
+                if (!confirm("Bạn có chắc chắn muốn rời khỏi nhóm này?")) return;
+            }
+
             try {
                 const res = await fetch("/Group/Leave", {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ groupId: activeConvId })
+                    body: JSON.stringify({
+                        groupId: activeConvId,
+                        newAdminUserId: chosenNewAdminId
+                    })
                 });
                 const data = await res.json();
                 if (data.success) {

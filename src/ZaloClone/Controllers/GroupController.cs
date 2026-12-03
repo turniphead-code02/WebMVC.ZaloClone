@@ -83,7 +83,7 @@ public class GroupController : Controller
             return BadRequest(ApiResponse.Fail("Mã nhóm không hợp lệ."));
         }
 
-        var result = await _groupService.LeaveGroupAsync(request.GroupId, userId);
+        var result = await _groupService.LeaveGroupAsync(request.GroupId, userId, request.NewAdminUserId);
         if (!result.Success)
         {
             return BadRequest(result);
@@ -136,4 +136,5 @@ public class RemoveMemberRequest
 public class LeaveGroupRequest
 {
     public Guid GroupId { get; set; }
+    public Guid? NewAdminUserId { get; set; }
 }
