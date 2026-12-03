@@ -51,6 +51,13 @@ public class MessageDto
     public DateTimeOffset CreatedAt { get; set; }
     public string FormattedTime { get; set; } = string.Empty;
     public bool IsSelf { get; set; }
+    public List<AttachmentDto> Attachments { get; set; } = new();
+}
+
+public class MessagePageResultDto
+{
+    public List<MessageDto> Messages { get; set; } = new();
+    public bool HasMore { get; set; }
 }
 
 public class MemberDto

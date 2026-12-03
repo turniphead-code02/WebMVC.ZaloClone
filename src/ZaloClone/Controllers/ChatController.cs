@@ -66,10 +66,15 @@ public class ChatController : Controller
     }
 
     [HttpGet]
-    public async Task<IActionResult> Messages(Guid conversationId, int skip = 0, int take = 50)
+    public async Task<IActionResult> Messages(Guid conversationId, Guid? before = null, int take = 30)
     {
+        if (conversationId == Guid.Empty)
+        {
+            return BadRequest(ApiResponse.Fail("Cuộc trò chuyện không hợp lệ."));
+        }
+
         var userId = User.GetUserId();
-        var result = await _chatService.GetMessagesWithMetaAsync(conversationId, userId, skip, take);
+        var result = await _chatService.GetMessagesWithMetaAsync(conversationId, userId, before, take);
         if (!result.Success)
         {
             return BadRequest(result);

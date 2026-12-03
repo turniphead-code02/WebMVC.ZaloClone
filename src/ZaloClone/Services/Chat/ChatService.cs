@@ -73,49 +73,113 @@ public class ChatService : IChatService
         return ApiResponse<List<MessageDto>>.Ok(messages);
     }
 
-    public async Task<ApiResponse<List<ChatMessageDetailDto>>> GetMessagesWithMetaAsync(Guid conversationId, Guid userId, int skip = 0, int take = 50)
+    private static AttachmentDto MapAttachmentDto(MessageAttachment a)
+    {
+        var fileType = a.FileType ?? string.Empty;
+        return new AttachmentDto
+        {
+            Id = a.Id,
+            FileName = a.FileName,
+            FileType = fileType,
+            FileSize = a.FileSize,
+            FormattedSize = a.FileSize >= 1024 * 1024
+                ? $"{a.FileSize / (1024 * 1024)}mb"
+                : $"{a.FileSize / 1024}kb",
+            StorageKey = a.StorageKey,
+            IconClass = fileType.Contains("pdf") ? "bi-file-earmark-pdf text-danger" :
+                        fileType.Contains("image") ? "bi-image text-success" :
+                        fileType.Contains("word") ? "bi-file-earmark-word text-primary" : "bi-file-earmark-zip text-warning",
+            BadgeColor = fileType.Contains("pdf") ? "danger" :
+                         fileType.Contains("image") ? "success" :
+                         fileType.Contains("word") ? "primary" : "warning"
+        };
+    }
+
+    public async Task<ApiResponse<MessagePageResultDto>> GetMessagesWithMetaAsync(Guid conversationId, Guid userId, Guid? before = null, int take = 30)
     {
         var isMember = await _context.ConversationMembers
             .AnyAsync(m => m.ConversationId == conversationId && m.UserId == userId && m.LeftAt == null);
 
         if (!isMember)
         {
-            return ApiResponse<List<ChatMessageDetailDto>>.Fail("Bạn không phải thành viên của cuộc trò chuyện này.");
+            return ApiResponse<MessagePageResultDto>.Fail("Bạn không phải thành viên của cuộc trò chuyện này.");
         }
 
-        var messages = await _context.Messages
-            .Where(m => m.ConversationId == conversationId)
+        const int defaultTake = 30;
+        const int maxTake = 100;
+        int normalizedTake = take <= 0 ? defaultTake : Math.Min(take, maxTake);
+
+        var query = _context.Messages
+            .AsNoTracking()
+            .Where(m => m.ConversationId == conversationId);
+
+        if (before.HasValue)
+        {
+            var anchor = await _context.Messages
+                .AsNoTracking()
+                .Where(m => m.Id == before.Value && m.ConversationId == conversationId)
+                .Select(m => new { m.Id, m.CreatedAt })
+                .FirstOrDefaultAsync();
+
+            if (anchor == null)
+            {
+                return ApiResponse<MessagePageResultDto>.Fail("Không tìm thấy tin nhắn mốc để tải lịch sử cũ hơn.");
+            }
+
+            query = query.Where(m =>
+                m.CreatedAt < anchor.CreatedAt ||
+                (m.CreatedAt == anchor.CreatedAt && m.Id.CompareTo(anchor.Id) < 0));
+        }
+
+        var rawList = await query
             .Include(m => m.Sender)
             .Include(m => m.Attachments)
             .Include(m => m.ReplyTo)
                 .ThenInclude(r => r!.Sender)
             .OrderByDescending(m => m.CreatedAt)
-            .Skip(skip)
-            .Take(take)
-            .Select(m => new ChatMessageDetailDto
-            {
-                Id = m.Id,
-                SenderId = m.SenderId ?? Guid.Empty,
-                SenderName = m.Sender != null ? m.Sender.DisplayName : "Hệ thống",
-                SenderAvatar = m.Sender != null ? m.Sender.AvatarUrl : null,
-                Content = m.IsRecalled ? "Tin nhắn đã được thu hồi" : (m.Content ?? ""),
-                MessageType = m.IsRecalled ? "Recalled" : m.MessageType,
-                CreatedAt = m.CreatedAt,
-                FormattedTime = m.CreatedAt.ToString("HH:mm"),
-                IsSelf = m.SenderId == userId,
-                ReplyToId = m.ReplyToId,
-                ReplyToSenderName = m.ReplyTo != null
-                    ? (m.ReplyTo.Sender != null ? m.ReplyTo.Sender.DisplayName : "Hệ thống")
-                    : null,
-                ReplyToContent = m.ReplyTo != null
-                    ? (m.ReplyTo.IsRecalled ? "Tin nhắn đã được thu hồi" : (m.ReplyTo.Content ?? ""))
-                    : null,
-                IsPinned = m.IsPinned && !m.IsRecalled
-            })
+            .ThenByDescending(m => m.Id)
+            .Take(normalizedTake + 1)
             .ToListAsync();
-        messages.Reverse();
 
-        return ApiResponse<List<ChatMessageDetailDto>>.Ok(messages);
+        bool hasMore = rawList.Count > normalizedTake;
+        if (hasMore)
+        {
+            rawList.RemoveAt(rawList.Count - 1);
+        }
+
+        rawList.Reverse();
+
+        var messages = rawList.Select(m => new ChatMessageDetailDto
+        {
+            Id = m.Id,
+            SenderId = m.SenderId ?? Guid.Empty,
+            SenderName = m.Sender != null ? m.Sender.DisplayName : "Hệ thống",
+            SenderAvatar = m.Sender != null ? m.Sender.AvatarUrl : null,
+            Content = m.IsRecalled ? "Tin nhắn đã được thu hồi" : (m.Content ?? ""),
+            MessageType = m.IsRecalled ? "Recalled" : m.MessageType,
+            CreatedAt = m.CreatedAt,
+            FormattedTime = m.CreatedAt.ToString("HH:mm"),
+            IsSelf = m.SenderId == userId,
+            ReplyToId = m.ReplyToId,
+            ReplyToSenderName = m.ReplyTo != null
+                ? (m.ReplyTo.Sender != null ? m.ReplyTo.Sender.DisplayName : "Hệ thống")
+                : null,
+            ReplyToContent = m.ReplyTo != null
+                ? (m.ReplyTo.IsRecalled ? "Tin nhắn đã được thu hồi" : (m.ReplyTo.Content ?? ""))
+                : null,
+            IsPinned = m.IsPinned && !m.IsRecalled,
+            Attachments = m.IsRecalled
+                ? new List<AttachmentDto>()
+                : m.Attachments.OrderBy(a => a.CreatedAt).Select(MapAttachmentDto).ToList()
+        })
+        .Cast<MessageDto>()
+        .ToList();
+
+        return ApiResponse<MessagePageResultDto>.Ok(new MessagePageResultDto
+        {
+            Messages = messages,
+            HasMore = hasMore
+        });
     }
 
     private async Task<(bool Allowed, string? Error, List<Guid> MemberIds)> ValidateSendPermissionAsync(Guid conversationId, Guid senderId)
@@ -376,6 +440,8 @@ public class ChatService : IChatService
             IsSelf = true
         };
 
+        var attachmentDto = MapAttachmentDto(attachment);
+
         await _hubContext.Clients.Groups(perm.MemberIds.Select(ChatHub.GetUserGroupName).ToList())
             .SendAsync("ReceiveMessage", new
             {
@@ -389,6 +455,7 @@ public class ChatService : IChatService
                 fileUrl = fileUrl,
                 fileName = file.FileName,
                 fileSize = file.Length,
+                attachments = new[] { attachmentDto },
                 replyToId = message.ReplyToId,
                 replyToSenderName = replySenderName,
                 replyToContent = replyContent,
@@ -567,3 +634,5 @@ public class ChatService : IChatService
         return ApiResponse<List<AttachmentDto>>.Ok(attachments);
     }
 }
+
+

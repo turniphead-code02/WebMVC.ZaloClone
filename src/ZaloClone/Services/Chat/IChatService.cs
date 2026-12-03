@@ -18,7 +18,7 @@ public class ChatMessageDetailDto : MessageDto
 public interface IChatService
 {
     Task<ApiResponse<List<MessageDto>>> GetMessagesAsync(Guid conversationId, Guid userId, int skip = 0, int take = 50);
-    Task<ApiResponse<List<ChatMessageDetailDto>>> GetMessagesWithMetaAsync(Guid conversationId, Guid userId, int skip = 0, int take = 50);
+    Task<ApiResponse<MessagePageResultDto>> GetMessagesWithMetaAsync(Guid conversationId, Guid userId, Guid? before = null, int take = 30);
     Task<ApiResponse<MessageDto>> SendTextMessageAsync(Guid conversationId, Guid senderId, string content, Guid? replyToId = null);
     Task<ApiResponse<MessageDto>> SendFileAttachmentAsync(Guid conversationId, Guid senderId, IFormFile file, Guid? replyToId = null);
     Task<ApiResponse> RecallMessageAsync(Guid messageId, Guid userId);

@@ -11,6 +11,8 @@ document.addEventListener("DOMContentLoaded", function () {
     // Trạng thái Trả lời & Ghim tin nhắn
     let replyingTo = null; // { id, senderName, content }
     let currentPinnedMessageId = null;
+    let hasMoreMessages = false;
+    let isLoadingOlderMessages = false;
 
     // Tự động cuộn xuống tin nhắn cuối cùng khi mở trang
     if (chatStream) {
@@ -370,25 +372,120 @@ document.addEventListener("DOMContentLoaded", function () {
     }
 
     async function syncCurrentConversationMessages(convId) {
+        hasMoreMessages = false;
+        isLoadingOlderMessages = false;
         try {
             const [msgRes, attRes] = await Promise.all([
-                fetch(`/Chat/Messages?conversationId=${convId}`),
-                fetch(`/Chat/Attachments?conversationId=${convId}`)
+                fetch(`/Chat/Messages?conversationId=${encodeURIComponent(convId)}&take=30`),
+                fetch(`/Chat/Attachments?conversationId=${encodeURIComponent(convId)}`)
             ]);
             const msgData = await msgRes.json();
             const attData = await attRes.json();
 
-            if (msgData.success && Array.isArray(msgData.data)) {
-                const attachments = attData.success ? (attData.data || []) : [];
-                renderMessagesList(msgData.data, attachments);
+            if (msgData.success && msgData.data) {
+                const pageMessages = Array.isArray(msgData.data) ? msgData.data : (msgData.data.messages || []);
+                hasMoreMessages = Array.isArray(msgData.data) ? false : !!msgData.data.hasMore;
+                renderMessagesList(pageMessages);
                 await restoreMessageSeen(convId);
+            }
+            if (attData.success) {
+                updateFilesList(attData.data || []);
             }
         } catch (err) {
             console.error("Lỗi đồng bộ tin nhắn:", err);
         }
     }
 
-    function renderMessagesList(messages, attachments) {
+    async function loadOlderMessages() {
+        if (!activeConvId || !chatStream || isLoadingOlderMessages || !hasMoreMessages) return;
+
+        const firstRow = chatStream.querySelector(".msg-row[data-message-id]");
+        const beforeId = firstRow ? firstRow.dataset.messageId : null;
+        if (!beforeId) return;
+
+        isLoadingOlderMessages = true;
+        const prevScrollHeight = chatStream.scrollHeight;
+        const prevScrollTop = chatStream.scrollTop;
+
+        try {
+            const res = await fetch(
+                `/Chat/Messages?conversationId=${encodeURIComponent(activeConvId)}&before=${encodeURIComponent(beforeId)}&take=30`
+            );
+            const data = await res.json();
+            if (data.success && data.data) {
+                const older = data.data.messages || [];
+                hasMoreMessages = !!data.data.hasMore;
+                if (older.length > 0) {
+                    prependOlderMessages(older);
+                    chatStream.scrollTop = chatStream.scrollHeight - prevScrollHeight + prevScrollTop;
+                }
+            }
+        } catch (err) {
+            console.error("Lỗi tải tin nhắn cũ hơn:", err);
+        } finally {
+            isLoadingOlderMessages = false;
+        }
+    }
+
+    if (chatStream) {
+        chatStream.addEventListener("scroll", function () {
+            if (chatStream.scrollTop <= 24 && hasMoreMessages && !isLoadingOlderMessages) {
+                loadOlderMessages();
+            }
+        });
+    }
+
+    function extractMessageAttachmentInfo(msg) {
+        if (msg.isRecalled || (msg.messageType !== "Image" && msg.messageType !== "File")) {
+            return { fileUrl: null, fileName: null };
+        }
+
+        const list = Array.isArray(msg.attachments) ? msg.attachments : [];
+        const primary = list[0];
+        if (primary) {
+            return {
+                fileUrl: primary.id ? `/Chat/File/${primary.id}` : getStorageUrl(primary.storageKey),
+                fileName: primary.fileName || msg.content.replace(/^\[(Ảnh|Tệp)\]\s*/, "")
+            };
+        }
+
+        return {
+            fileUrl: null,
+            fileName: msg.content ? msg.content.replace(/^\[(Ảnh|Tệp)\]\s*/, "") : null
+        };
+    }
+
+    function prependOlderMessages(olderMessages) {
+        if (!chatStream || !Array.isArray(olderMessages) || olderMessages.length === 0) return;
+
+        const fragment = document.createDocumentFragment();
+        olderMessages.forEach(msg => {
+            if (msg.id && document.querySelector(`.msg-row[data-message-id="${msg.id}"]`)) return;
+            const isRecalled = msg.messageType === "Recalled" || msg.content === "Tin nhắn đã được thu hồi";
+            const attInfo = extractMessageAttachmentInfo(msg);
+
+            fragment.appendChild(buildMessageRow({
+                id: msg.id,
+                senderName: msg.senderName,
+                senderAvatar: msg.senderAvatar,
+                content: msg.content,
+                messageType: msg.messageType,
+                fileUrl: attInfo.fileUrl,
+                fileName: attInfo.fileName,
+                formattedTime: msg.formattedTime,
+                isSelf: msg.isSelf,
+                isRecalled: isRecalled,
+                replyToId: msg.replyToId || null,
+                replyToSenderName: msg.replyToSenderName || null,
+                replyToContent: msg.replyToContent || null,
+                isPinned: !!msg.isPinned && !isRecalled
+            }));
+        });
+
+        chatStream.prepend(fragment);
+    }
+
+    function renderMessagesList(messages) {
         if (!chatStream) return;
         chatStream.innerHTML = "";
 
@@ -401,18 +498,9 @@ document.addEventListener("DOMContentLoaded", function () {
         let pinnedMsg = null;
 
         messages.forEach(msg => {
-            let fileUrl = null;
-            let fileName = null;
-
-            if (msg.messageType === "Image" || msg.messageType === "File") {
-                fileName = msg.content.replace(/^\[(Ảnh|Tệp)\]\s*/, "");
-                const matched = attachments.find(a => a.fileName === fileName);
-                if (matched) {
-                    fileUrl = matched.id ? `/Chat/File/${matched.id}` : getStorageUrl(matched.storageKey);
-                }
-            }
-
             const isRecalled = msg.messageType === "Recalled" || msg.content === "Tin nhắn đã được thu hồi";
+            const attInfo = extractMessageAttachmentInfo(msg);
+
             if (msg.isPinned && !isRecalled) {
                 pinnedMsg = {
                     messageId: msg.id,
@@ -427,8 +515,8 @@ document.addEventListener("DOMContentLoaded", function () {
                 senderAvatar: msg.senderAvatar,
                 content: msg.content,
                 messageType: msg.messageType,
-                fileUrl: fileUrl,
-                fileName: fileName,
+                fileUrl: attInfo.fileUrl,
+                fileName: attInfo.fileName,
                 formattedTime: msg.formattedTime,
                 isSelf: msg.isSelf,
                 isRecalled: isRecalled,
@@ -444,6 +532,7 @@ document.addEventListener("DOMContentLoaded", function () {
         updatePinnedBanner(pinnedMsg);
         chatStream.scrollTop = chatStream.scrollHeight;
     }
+    
     let seenRequestId = 0;
 
     async function restoreMessageSeen(convId) {
