@@ -890,6 +890,8 @@ document.addEventListener("DOMContentLoaded", function () {
         const groupActionsBar = document.getElementById("groupActionsBar");
         if (btnOpenAddMembers) btnOpenAddMembers.classList.toggle("d-none", !(data.isGroup && data.isCurrentUserAdmin));
         if (groupActionsBar) groupActionsBar.classList.toggle("d-none", !data.isGroup);
+        const btnDisbandGroupEl = document.getElementById("btnDisbandGroup");
+        if (btnDisbandGroupEl) btnDisbandGroupEl.classList.toggle("d-none", !(data.isGroup && data.isCurrentUserAdmin));
 
         const memberList = document.getElementById("directoryMemberList");
         const memberCount = document.getElementById("directoryMemberCount");
@@ -980,8 +982,46 @@ document.addEventListener("DOMContentLoaded", function () {
     const btnSubmitCreateGroup = document.getElementById("btnSubmitCreateGroup");
     const newGroupTitle = document.getElementById("newGroupTitle");
 
+    // Mục 11: tối thiểu 2 người khác (tổng 3 người tính cả bản thân)
+    const MIN_GROUP_OTHER_MEMBERS = 2;
+    const groupSelectedCount = document.getElementById("groupSelectedCount");
+    const createGroupError = document.getElementById("createGroupError");
+
+    function showCreateGroupError(message) {
+        if (!createGroupError) {
+            if (message) alert(message);
+            return;
+        }
+        createGroupError.textContent = message || "";
+        createGroupError.classList.toggle("d-none", !message);
+    }
+
+    function updateCreateGroupState() {
+        const count = document.querySelectorAll(".group-friend-checkbox:checked").length;
+        const enough = count >= MIN_GROUP_OTHER_MEMBERS;
+        if (groupSelectedCount) {
+            groupSelectedCount.textContent = `Đã chọn ${count}/${MIN_GROUP_OTHER_MEMBERS} người tối thiểu`;
+            groupSelectedCount.classList.toggle("text-danger", !enough);
+            groupSelectedCount.classList.toggle("text-success", enough);
+        }
+        if (btnSubmitCreateGroup && btnSubmitCreateGroup.dataset.loading !== "1") {
+            btnSubmitCreateGroup.disabled = !enough;
+        }
+    }
+
+    if (friendsSelectionList) {
+        friendsSelectionList.addEventListener("change", function (e) {
+            if (e.target.classList.contains("group-friend-checkbox")) {
+                showCreateGroupError("");
+                updateCreateGroupState();
+            }
+        });
+    }
+
     if (createGroupModal && friendsSelectionList) {
         createGroupModal.addEventListener("show.bs.modal", async function () {
+            showCreateGroupError("");
+            updateCreateGroupState();
             friendsSelectionList.innerHTML = `<div class="text-center text-muted py-3 small">Đang tải danh sách bạn bè...</div>`;
             try {
                 const res = await fetch("/Group/FriendsToInvite");
@@ -1002,6 +1042,7 @@ document.addEventListener("DOMContentLoaded", function () {
             } catch (err) {
                 friendsSelectionList.innerHTML = `<div class="text-danger small py-2">Không thể tải danh sách bạn bè.</div>`;
             }
+            updateCreateGroupState();
         });
     }
 
@@ -1017,12 +1058,26 @@ document.addEventListener("DOMContentLoaded", function () {
             const checkedFriendIds = Array.from(document.querySelectorAll(".group-friend-checkbox:checked"))
                 .map(cb => cb.value);
 
+            if (checkedFriendIds.length < MIN_GROUP_OTHER_MEMBERS) {
+                showCreateGroupError(`Nhóm cần ít nhất 3 thành viên. Vui lòng chọn thêm ${MIN_GROUP_OTHER_MEMBERS - checkedFriendIds.length} người bạn.`);
+                updateCreateGroupState();
+                return;
+            }
+
             const formData = new FormData();
             formData.append("Title", title);
             checkedFriendIds.forEach(id => formData.append("MemberIds", id));
 
+            showCreateGroupError("");
+            this.dataset.loading = "1";
             this.disabled = true;
             this.textContent = "Đang tạo...";
+
+            const resetButton = () => {
+                this.dataset.loading = "";
+                this.textContent = "Tạo nhóm";
+                updateCreateGroupState();
+            };
 
             try {
                 const res = await fetch("/Group/Create", {
@@ -1033,15 +1088,14 @@ document.addEventListener("DOMContentLoaded", function () {
                 if (data.success && data.data) {
                     window.location.href = `/?conversationId=${data.data.id}`;
                 } else {
-                    alert(data.message || "Tạo nhóm thất bại.");
-                    this.disabled = false;
-                    this.textContent = "Tạo nhóm";
+                    // Giữ nguyên modal, hiển thị lỗi từ server (ví dụ: chưa đủ 3 thành viên hợp lệ)
+                    showCreateGroupError(data.message || "Tạo nhóm thất bại.");
+                    resetButton();
                 }
             } catch (err) {
                 console.error("Lỗi tạo nhóm:", err);
-                alert("Đã xảy ra lỗi khi tạo nhóm.");
-                this.disabled = false;
-                this.textContent = "Tạo nhóm";
+                showCreateGroupError("Đã xảy ra lỗi khi tạo nhóm.");
+                resetButton();
             }
         });
     }
@@ -1210,6 +1264,118 @@ document.addEventListener("DOMContentLoaded", function () {
             }
         });
     }
+
+    // 7b. GIẢI TÁN NHÓM (Mục 17 - chỉ trưởng nhóm)
+    const btnDisbandGroup = document.getElementById("btnDisbandGroup");
+    let disbandingConvId = null;
+
+    function getAntiForgeryToken() {
+        return document.querySelector('#groupAntiForgery input[name="__RequestVerificationToken"]')?.value
+            || document.querySelector('input[name="__RequestVerificationToken"]')?.value
+            || "";
+    }
+
+    function removeConversationFromList(convId) {
+        const item = document.querySelector(`.conv-item[data-id="${convId}"]`);
+        if (item) item.remove();
+        const badgeCount = document.querySelector(".conv-header .badge-count");
+        if (badgeCount) badgeCount.textContent = String(document.querySelectorAll(".conv-item").length);
+    }
+
+    if (btnDisbandGroup) {
+        btnDisbandGroup.addEventListener("click", async function () {
+            if (!activeConvId) return;
+            const groupName = document.getElementById("chatHeaderName")?.textContent?.trim() || "này";
+            if (!confirm(`Bạn có chắc chắn muốn GIẢI TÁN nhóm "${groupName}"?\n\nTất cả thành viên sẽ bị xóa khỏi nhóm, không ai có thể nhắn tin hay tải tệp của nhóm nữa. Hành động này không thể hoàn tác.`)) {
+                return;
+            }
+
+            const convId = activeConvId;
+            disbandingConvId = convId;
+            this.disabled = true;
+
+            try {
+                const res = await fetch("/Group/Disband", {
+                    method: "POST",
+                    headers: {
+                        "Content-Type": "application/json",
+                        "RequestVerificationToken": getAntiForgeryToken()
+                    },
+                    body: JSON.stringify({ groupId: convId })
+                });
+                const data = await res.json().catch(() => ({}));
+                if (res.ok && data.success) {
+                    removeConversationFromList(convId);
+                    window.location.href = "/";
+                } else {
+                    disbandingConvId = null;
+                    this.disabled = false;
+                    alert(data.message || "Không thể giải tán nhóm.");
+                }
+            } catch (err) {
+                disbandingConvId = null;
+                this.disabled = false;
+                alert("Lỗi kết nối khi giải tán nhóm.");
+            }
+        });
+    }
+
+    // Nhóm bị giải tán: gỡ khỏi Cột 2; ai đang mở nhóm thì thông báo và đẩy ra ngoài
+    connection.on("GroupDisbanded", function (data) {
+        if (!data || !data.conversationId) return;
+        const convId = data.conversationId;
+        removeConversationFromList(convId);
+
+        if (convId === disbandingConvId) return; // Chính mình vừa giải tán → đã tự chuyển trang
+
+        if (convId === activeConvId) {
+            alert("Nhóm đã bị giải tán.");
+            window.location.href = "/";
+        }
+    });
+
+    // Được thêm vào nhóm (tạo mới hoặc trưởng nhóm thêm vào): hiện nhóm ở Cột 2 ngay không cần F5
+    connection.on("GroupCreated", function (data) {
+        if (!data || !data.groupId) return;
+        if (document.querySelector(`.conv-item[data-id="${data.groupId}"]`)) return;
+
+        const container = document.querySelector(".conv-scroll-container");
+        if (!container) return;
+
+        const emptyHint = container.querySelector(".text-center.text-muted");
+        if (emptyHint) emptyHint.remove();
+
+        const title = data.title || "Nhóm chat";
+        const avatarHtml = data.avatarUrl
+            ? `<img src="${escapeHtml(data.avatarUrl)}" alt="${escapeHtml(title)}" class="avatar-img" />`
+            : escapeHtml(title.substring(0, 1));
+
+        const item = document.createElement("a");
+        item.href = `?conversationId=${encodeURIComponent(data.groupId)}`;
+        item.className = "conv-item";
+        item.dataset.id = data.groupId;
+        item.dataset.otherUserId = "";
+        item.innerHTML = `
+            <div class="conv-avatar-wrap">
+                <div class="conv-avatar">${avatarHtml}</div>
+                <span class="online-indicator d-none"></span>
+            </div>
+            <div class="conv-info">
+                <div class="conv-info-top">
+                    <span class="conv-name">${escapeHtml(title)}</span>
+                    <span class="conv-time">Vừa xong</span>
+                </div>
+                <div class="d-flex align-items-center justify-content-between gap-2">
+                    <div class="conv-preview mb-1">${escapeHtml(data.lastMessage || "Bạn đã được thêm vào nhóm")}</div>
+                    <span class="unread-badge" data-unread="1">1</span>
+                </div>
+            </div>
+        `;
+        container.insertBefore(item, container.firstChild);
+
+        const badgeCount = document.querySelector(".conv-header .badge-count");
+        if (badgeCount) badgeCount.textContent = String(document.querySelectorAll(".conv-item").length);
+    });
 
     function getStorageUrl(storageKey) {
         if (!storageKey) return "#";

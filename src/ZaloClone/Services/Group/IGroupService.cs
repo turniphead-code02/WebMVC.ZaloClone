@@ -12,6 +12,7 @@ public interface IGroupService
     Task<ApiResponse> AddMembersAsync(Guid groupId, Guid actorId, List<Guid> newMemberIds);
     Task<ApiResponse> RemoveMemberAsync(Guid groupId, Guid actorId, Guid memberId);
     Task<ApiResponse> LeaveGroupAsync(Guid groupId, Guid memberId, Guid? newAdminUserId = null);
+    Task<ApiResponse> DisbandGroupAsync(Guid groupId, Guid actorId);
     Task<ApiResponse<GroupDetailDto>> GetGroupDetailsAsync(Guid groupId, Guid userId);
     Task<ApiResponse<List<FriendOptionDto>>> GetFriendsForGroupInviteAsync(Guid userId, Guid? groupId = null);
 }
