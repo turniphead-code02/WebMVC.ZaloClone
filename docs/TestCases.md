@@ -140,9 +140,23 @@ Code liên quan: `.github/workflows/build.yml`, `docker-compose.yml`, `global.js
 
 ## Phần P.Long — Bạn bè · Chặn · Nhóm · Admin
 
+> Các case có ghi **(tự động)** đã có test trong `tests/ZaloClone.Tests` cùng ID, chạy trên CI. Case còn lại test tay trên 2 trình duyệt.
+
 ### 5. Bạn bè (FRD) — Tài
 
-_P.Long soạn._
+Code liên quan: `Controllers/FriendController.cs`, `Controllers/FriendChatController.cs`, `Services/Friend/FriendRequestService.cs`.
+
+| ID | Tình huống | Tiền điều kiện | Các bước | Mong đợi | Kết quả | Issue |
+|---|---|---|---|---|---|---|
+| FRD-01 | Tìm người dùng theo email | A, B chưa là bạn | A vào `/Friend/Search`, nhập email B | Hiện đúng B kèm nút Kết bạn | ✅ Pass (tự động) | |
+| FRD-02 | Tìm theo SĐT, từ khóa sai | — | Tìm bằng SĐT `09…` / `+849…`; nhập email sai định dạng; nhập email không tồn tại | Tìm được theo cả 2 dạng SĐT; email sai báo "Email không hợp lệ."; không tồn tại báo "Không tìm thấy người dùng." | ⬜ Chưa test | |
+| FRD-03 | Tự kết bạn với chính mình | — | Tìm email của chính mình, bấm Kết bạn (hoặc gọi API) | Báo không thể tự kết bạn | ✅ Pass (tự động) | |
+| FRD-04 | Gửi trùng lời mời | A đã gửi lời mời cho B | A gửi lại lần nữa | Báo "Bạn đã gửi lời mời cho người này rồi." | ✅ Pass (tự động) | |
+| FRD-05 | Gửi → chấp nhận lời mời | A, B chưa là bạn | A gửi lời mời → B vào `/Friend/Requests` bấm Chấp nhận | Badge lời mời ở icon Bạn bè của B tăng lên 1 rồi về 0; cả hai thấy nhau trong `/Friend/List` | ✅ Pass (tự động) | |
+| FRD-06 | Người khác chấp nhận hộ | A gửi lời mời cho B | C gọi chấp nhận lời mời đó (DevTools) | Bị từ chối | ✅ Pass (tự động) | |
+| FRD-07 | Hủy / từ chối lời mời | A gửi lời mời cho B | a) A bấm Hủy b) Gửi lại, B bấm Từ chối | Lời mời biến mất ở cả hai phía; sau đó gửi lại được | ⬜ Chưa test | |
+| FRD-08 | Nút "Nhắn tin" | A, B là bạn | Ở `/Friend/List`, A bấm Nhắn tin 2 lần | Lần đầu tạo hội thoại 1-1 và mở khung chat; lần 2 mở lại đúng hội thoại cũ. Chưa là bạn thì bị từ chối | ✅ Pass (tự động) | |
+| FRD-09 | Thông báo lời mời real-time | A, B mở 2 trình duyệt | A gửi lời mời cho B, B **không F5** | Badge ở icon Bạn bè của B tăng ngay; B chấp nhận thì A được báo | ⬜ Chưa test | |
 
 ### 6. Chặn người dùng (BLK) — Hào
 
