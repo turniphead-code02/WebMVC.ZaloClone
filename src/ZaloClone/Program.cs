@@ -135,7 +135,11 @@ builder.WebHost.ConfigureKestrel(options =>
 {
     options.Limits.MaxRequestBodySize = 55L * 1024 * 1024;
 });
-builder.Services.AddControllersWithViews();
+builder.Services.AddControllersWithViews(options =>
+{
+    // Issue #13: tài khoản có MustChangePassword bị chặn mọi trang cho tới khi đổi mật khẩu
+    options.Filters.Add<ForcePasswordChangeFilter>();
+});
 
 var app = builder.Build();
 

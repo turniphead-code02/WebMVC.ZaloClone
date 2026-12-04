@@ -357,6 +357,13 @@ public class AccountService : IAccountService
             return ApiResponse.Fail(pwdError ?? "Mật khẩu mới chưa đạt yêu cầu bảo mật.");
         }
 
+        // Issue #13: không cho dùng lại mật khẩu cũ / mật khẩu tạm thời để lách bước bắt đổi mật khẩu
+        var sameAsCurrent = _passwordHasher.VerifyHashedPassword(user, user.PasswordHash, model.NewPassword);
+        if (sameAsCurrent != PasswordVerificationResult.Failed)
+        {
+            return ApiResponse.Fail("Mật khẩu mới phải khác với mật khẩu hiện tại hoặc mật khẩu tạm thời.");
+        }
+
         user.PasswordHash = _passwordHasher.HashPassword(user, model.NewPassword);
         user.MustChangePassword = false;
         user.SecurityStamp = Guid.NewGuid();

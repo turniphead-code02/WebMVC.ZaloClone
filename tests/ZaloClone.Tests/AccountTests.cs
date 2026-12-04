@@ -193,6 +193,51 @@ public class AccountTests(ZaloAppFactory factory)
         Assert.Contains("/Profile/ChangePassword", loginResponse.Headers.Location?.OriginalString);
     }
 
+    [Fact(DisplayName = "ACC-25 Tài khoản phải đổi mật khẩu thì gõ thẳng URL vẫn bị chuyển về Đổi mật khẩu")]
+    public async Task MustChangePassword_DirectUrl_RedirectsToChangePassword()
+    {
+        var client = await LoginAsync(factory, "user3@zalo.local");
+        await factory.WithDbAsync(async db =>
+        {
+            var user = await db.Users.SingleAsync(u => u.Id == User3Id);
+            user.MustChangePassword = true;
+            await db.SaveChangesAsync();
+        });
+
+        try
+        {
+            foreach (var url in new[] { "/", "/Profile", "/Friend/List" })
+            {
+                var response = await client.GetAsync(url);
+                Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+                Assert.Contains("/Profile/ChangePassword", response.Headers.Location?.OriginalString);
+            }
+
+            var changePage = await client.GetAsync("/Profile/ChangePassword");
+            Assert.Equal(HttpStatusCode.OK, changePage.StatusCode);
+        }
+        finally
+        {
+            await factory.WithDbAsync(async db =>
+            {
+                var user = await db.Users.SingleAsync(u => u.Id == User3Id);
+                user.MustChangePassword = false;
+                await db.SaveChangesAsync();
+            });
+        }
+    }
+
+    [Fact(DisplayName = "ACC-26 Đặt lại mật khẩu bằng OTP không được dùng lại mật khẩu hiện tại")]
+    public async Task ResetPassword_SameAsCurrent_IsRejected()
+    {
+        const string email = "user2@zalo.local";
+        var otp = await RequestOtpAsync(email);
+
+        var response = await SubmitResetAsync(email, otp, Password);
+
+        Assert.NotEqual(HttpStatusCode.Redirect, response.StatusCode);
+    }
+
     private async Task<string> RequestOtpAsync(string email)
     {
         var client = factory.CreateClient();
@@ -208,7 +253,7 @@ public class AccountTests(ZaloAppFactory factory)
         return otpMatch.Groups[1].Value;
     }
 
-    private async Task<HttpResponseMessage> SubmitResetAsync(string email, string otp)
+    private async Task<HttpResponseMessage> SubmitResetAsync(string email, string otp, string newPassword = "MatKhau@Moi2026")
     {
         var client = factory.CreateNoRedirectClient();
         var token = await GetAntiForgeryTokenAsync(client, $"/Account/ResetPassword?email={email}");
@@ -216,8 +261,8 @@ public class AccountTests(ZaloAppFactory factory)
         {
             ["Email"] = email,
             ["OtpCode"] = otp,
-            ["NewPassword"] = Password,
-            ["ConfirmNewPassword"] = Password,
+            ["NewPassword"] = newPassword,
+            ["ConfirmNewPassword"] = newPassword,
             ["__RequestVerificationToken"] = token
         }));
     }
