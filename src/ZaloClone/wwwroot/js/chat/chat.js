@@ -1472,6 +1472,16 @@ document.addEventListener("DOMContentLoaded", function () {
         }
     });
 
+    // Bị trưởng nhóm xóa khỏi nhóm (#29): bỏ nhóm khỏi Cột 2, đang mở thì báo và đưa ra ngoài
+    connection.on("MemberRemoved", function (data) {
+        if (!data || !data.conversationId) return;
+        removeConversationFromList(data.conversationId);
+        if (data.conversationId === activeConvId) {
+            alert(`Bạn đã bị xóa khỏi nhóm "${data.title || ""}".`);
+            window.location.href = "/";
+        }
+    });
+
     // Được thêm vào nhóm (tạo mới hoặc trưởng nhóm thêm vào): hiện nhóm ở Cột 2 ngay không cần F5
     connection.on("GroupCreated", function (data) {
         if (!data || !data.groupId) return;

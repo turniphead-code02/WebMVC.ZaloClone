@@ -328,6 +328,26 @@ public class GroupService : IGroupService
         group.LastMessageId = sysMsg.Id;
 
         await _context.SaveChangesAsync();
+
+        // #29: báo real-time cho những người còn lại và cho người bị xóa
+        var remainingGroups = await _context.ConversationMembers
+            .Where(m => m.ConversationId == groupId && m.LeftAt == null)
+            .Select(m => m.UserId)
+            .ToListAsync();
+        await _hubContext.Clients.Groups(remainingGroups.Select(ChatHub.GetUserGroupName).ToList())
+            .SendAsync("ReceiveMessage", new
+            {
+                id = sysMsg.Id,
+                conversationId = groupId,
+                senderId = actorId,
+                senderName = "Hệ thống",
+                content = sysMsg.Content,
+                messageType = "System",
+                createdAt = sysMsg.CreatedAt.ToString("HH:mm")
+            });
+        await _hubContext.Clients.Group(ChatHub.GetUserGroupName(memberId))
+            .SendAsync("MemberRemoved", new { conversationId = groupId, title = group.Title });
+
         return ApiResponse.Ok("Đã xóa thành viên khỏi nhóm.");
     }
 

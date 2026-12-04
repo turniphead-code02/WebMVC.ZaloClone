@@ -190,6 +190,7 @@ WebMVC.Zalo/                       # Thư mục gốc repo
 | `FriendRequestReceived` | Server → Client | Đối tượng lời mời kết bạn | Cặp 2 |
 | `FriendshipChanged` | Server → Client | `{ userId, action: "accepted"\|"removed"\|"blocked" }` | Cặp 2 |
 | `ForceLogout` | Server → Client | `{ reason: "Tài khoản của bạn đã bị khóa" }` | Cặp 1, 4 |
+| `MemberRemoved` | Server → Client | `{ conversationId, title }` (gửi riêng cho người bị xóa) | Cặp 4 |
 
 > **Quy tắc gửi ảnh / file:** Upload file bằng form HTTP bình thường (`POST /Chat/UploadFile`) trước để lưu vào server và lấy đường dẫn URL, sau đó mới gửi tin nhắn qua SignalR chứa đường dẫn đó. **Cấm bắn trực tiếp file nhị phân qua SignalR.**
 
