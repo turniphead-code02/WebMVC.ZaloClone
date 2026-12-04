@@ -388,11 +388,15 @@ document.addEventListener("DOMContentLoaded", function () {
             const msgData = await msgRes.json();
             const attData = await attRes.json();
 
+            // Người dùng đã chuyển sang hội thoại khác trong lúc chờ: bỏ kết quả cũ (#15)
+            if (convId !== activeConvId) return;
+
             if (msgData.success && msgData.data) {
                 const pageMessages = Array.isArray(msgData.data) ? msgData.data : (msgData.data.messages || []);
                 hasMoreMessages = Array.isArray(msgData.data) ? false : !!msgData.data.hasMore;
                 renderMessagesList(pageMessages, msgData.data.pinnedMessage || null);
                 await restoreMessageSeen(convId);
+                fillViewportWithOlderMessages();
             }
             if (attData.success) {
                 updateFilesList(attData.data || []);
@@ -409,19 +413,26 @@ document.addEventListener("DOMContentLoaded", function () {
         const beforeId = firstRow ? firstRow.dataset.messageId : null;
         if (!beforeId) return;
 
+        const convId = activeConvId;
         isLoadingOlderMessages = true;
         const prevScrollHeight = chatStream.scrollHeight;
         const prevScrollTop = chatStream.scrollTop;
+        showOlderLoading(true);
 
         try {
             const res = await fetch(
-                `/Chat/Messages?conversationId=${encodeURIComponent(activeConvId)}&before=${encodeURIComponent(beforeId)}&take=30`
+                `/Chat/Messages?conversationId=${encodeURIComponent(convId)}&before=${encodeURIComponent(beforeId)}&take=30`
             );
             const data = await res.json();
+
+            // Đã chuyển hội thoại trong lúc chờ: không chèn tin của hội thoại cũ vào hội thoại mới (#15)
+            if (convId !== activeConvId) return;
+
             if (data.success && data.data) {
                 const older = data.data.messages || [];
                 hasMoreMessages = !!data.data.hasMore;
                 if (older.length > 0) {
+                    showOlderLoading(false);
                     prependOlderMessages(older);
                     chatStream.scrollTop = chatStream.scrollHeight - prevScrollHeight + prevScrollTop;
                 }
@@ -430,6 +441,34 @@ document.addEventListener("DOMContentLoaded", function () {
             console.error("Lỗi tải tin nhắn cũ hơn:", err);
         } finally {
             isLoadingOlderMessages = false;
+            showOlderLoading(false);
+        }
+    }
+
+    // Dòng "Đang tải tin nhắn cũ…" ở đầu khung chat (#15)
+    function showOlderLoading(visible) {
+        if (!chatStream) return;
+        let indicator = document.getElementById("olderMessagesLoading");
+        if (!visible) {
+            if (indicator) indicator.remove();
+            return;
+        }
+        if (!indicator) {
+            indicator = document.createElement("div");
+            indicator.id = "olderMessagesLoading";
+            indicator.className = "text-center text-muted small py-2";
+            indicator.innerHTML = `<span class="spinner-border spinner-border-sm me-1" role="status"></span>Đang tải tin nhắn cũ…`;
+        }
+        chatStream.prepend(indicator);
+    }
+
+    // Trang đầu ngắn quá chưa có thanh cuộn thì không có sự kiện scroll: tự tải thêm cho tới khi đầy khung (#15)
+    async function fillViewportWithOlderMessages() {
+        const convId = activeConvId;
+        for (let i = 0; i < 10; i++) {
+            if (!chatStream || convId !== activeConvId || !hasMoreMessages) return;
+            if (chatStream.scrollHeight > chatStream.clientHeight + 24) return;
+            await loadOlderMessages();
         }
     }
 
