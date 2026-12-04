@@ -307,7 +307,6 @@ public class HomeController : Controller
     }
 
     [HttpGet]
-    [HttpGet]
     public async Task<IActionResult> GetMessageSeenData(Guid conversationId)
     {
         var currentUserId = User.GetUserId();
@@ -379,6 +378,8 @@ public class HomeController : Controller
             seenMembers
         });
     }
+
+    [HttpGet]
     public async Task<IActionResult> GetConversationData(Guid conversationId)
     {
         var currentUserId = User.GetUserId();
