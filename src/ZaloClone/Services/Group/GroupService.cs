@@ -119,6 +119,10 @@ public class GroupService : IGroupService
 
         _context.ConversationMembers.AddRange(members);
 
+        // Lưu nhóm + thành viên trước: nếu lưu chung với tin nhắn hệ thống thì EF báo vòng phụ thuộc
+        // (Conversation.LastMessageId ↔ Message.ConversationId) và trigger DB yêu cầu thành viên đã tồn tại.
+        await _context.SaveChangesAsync();
+
         // Tin nhắn hệ thống thông báo tạo nhóm
         var sysMsg = new Message
         {
