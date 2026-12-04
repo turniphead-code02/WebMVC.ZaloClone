@@ -4,28 +4,34 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>@ViewData["Title"] - ChetasChat</title>
+    <link rel="icon" type="image/svg+xml" href="~/images/chetaschat-logo.svg" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet" />
     <link rel="stylesheet" href="~/lib/bootstrap/dist/css/bootstrap.min.css" />
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" />
     <link rel="stylesheet" href="~/css/site.css" asp-append-version="true" />
     <link rel="stylesheet" href="~/ZaloClone.styles.css" asp-append-version="true" />
     <style>
         .navbar-brand-zalo {
-            font-size: 24px;
-            font-weight: 800;
-            letter-spacing: -0.5px;
+            font-family: 'Space Grotesk', -apple-system, BlinkMacSystemFont, sans-serif;
+            font-size: 23px;
+            font-weight: 700;
+            letter-spacing: -0.045em;
             text-decoration: none;
             display: inline-flex;
-            align-items: baseline;
+            align-items: center;
+            gap: 9px;
         }
 
         .navbar-brand-zalo .text-zalo {
-            color: #0068ff;
+            color: #0f172a;
         }
 
         .navbar-brand-zalo .text-clone {
-            color: #0068ff;
-            opacity: 0.85;
-            font-weight: 600;
+            background: linear-gradient(120deg, #2563eb 0%, #6366f1 100%);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
         }
     </style>
 </head>
@@ -34,7 +40,8 @@
         <nav class="navbar navbar-expand-sm navbar-toggleable-sm navbar-light bg-white border-bottom box-shadow mb-3">
             <div class="container">
                 <a class="navbar-brand navbar-brand-zalo me-4" asp-area="" asp-controller="Home" asp-action="Index">
-                    <span class="text-zalo">Chetas</span><span class="text-clone">Chat</span>
+                    <img src="~/images/chetaschat-logo.svg" alt="ChetasChat" width="32" height="32" style="border-radius: 9px; display: block;" />
+                    <span><span class="text-zalo">Chetas</span><span class="text-clone">Chat</span></span>
                 </a>
                 <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target=".navbar-collapse" aria-controls="navbarSupportedContent"
                         aria-expanded="false" aria-label="Toggle navigation">

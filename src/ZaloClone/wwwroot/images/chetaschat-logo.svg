@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="ccBgGrad" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#22d3ee" />
+      <stop offset="48%" stop-color="#2563eb" />
+      <stop offset="100%" stop-color="#6366f1" />
+    </linearGradient>
+    <linearGradient id="ccGloss" x1="32" y1="2" x2="32" y2="34" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.34" />
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0" />
+    </linearGradient>
+    <linearGradient id="ccSparkGrad" x1="20" y1="16" x2="48" y2="48" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" />
+      <stop offset="100%" stop-color="#e0f2fe" />
+    </linearGradient>
+    <filter id="ccInnerShadow" x="-15%" y="-15%" width="130%" height="130%">
+      <feDropShadow dx="0" dy="2" stdDeviation="2.5" flood-color="#0f172a" flood-opacity="0.28" />
+    </filter>
+  </defs>
+
+  <!-- Nền squircle bo góc -->
+  <rect x="2" y="2" width="60" height="60" rx="18" fill="url(#ccBgGrad)" />
+  <rect x="2.75" y="2.75" width="58.5" height="58.5" rx="17.25" stroke="#ffffff" stroke-opacity="0.28" stroke-width="1.5" />
+  <path d="M18 4H46C53.732 4 60 10.268 60 18V25C49 30 15 30 4 25V18C4 10.268 10.268 4 18 4Z" fill="url(#ccGloss)" />
+
+  <!-- Khối chữ C cách điệu bong bóng chat + đuôi thoại -->
+  <g filter="url(#ccInnerShadow)">
+    <path d="M44.5 22.2C41.8 18.9 37.6 17 32.8 17C23.9 17 17.5 23.4 17.5 32C17.5 35.4 18.5 38.6 20.3 41.2L16.8 48.2C16.4 49 17.2 49.8 18 49.4L25.4 45.7C27.7 46.6 30.2 47 32.8 47C37.7 47 41.9 45.1 44.6 41.7"
+          stroke="url(#ccSparkGrad)" stroke-width="6.4" stroke-linecap="round" stroke-linejoin="round" />
+
+    <!-- 3 chấm tín hiệu hội thoại bên trong tâm chữ C -->
+    <circle cx="30" cy="32" r="2.6" fill="#ffffff" />
+    <circle cx="38" cy="32" r="2.6" fill="#bae6fd" />
+    <circle cx="46" cy="32" r="2.6" fill="#7dd3fc" />
+  </g>
+</svg>

@@ -9,254 +9,153 @@
 	<meta charset="utf-8" />
 	<meta name="viewport" content="width=device-width, initial-scale=1.0" />
 	<title>@ViewData["Title"]</title>
+	<link rel="icon" type="image/svg+xml" href="~/images/chetaschat-logo.svg" />
+	<link rel="preconnect" href="https://fonts.googleapis.com" />
+	<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+	<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700;800&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet" />
 	<link rel="stylesheet" href="~/lib/bootstrap/dist/css/bootstrap.min.css" />
 	<link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet" />
-	<style>
-			body {
-				background: linear-gradient(180deg, #dcebff 0%, #eef5ff 60%, #e4effe 100%);
-				min-height: 100vh;
-				font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-				display: flex;
-				flex-direction: column;
-				align-items: center;
-				justify-content: center;
-				margin: 0;
-				padding: 24px 16px;
-			}
-
-			.zalo-brand {
-				font-size: 56px;
-				font-weight: 800;
-				letter-spacing: -1.5px;
-				line-height: 1.05;
-				margin-bottom: 12px;
-				text-decoration: none;
-				display: inline-flex;
-				align-items: baseline;
-				user-select: none;
-			}
-
-				.zalo-brand .text-zalo {
-					color: #0068ff;
-				}
-
-				.zalo-brand .text-clone {
-					color: #ffffff;
-					-webkit-text-stroke: 2.5px #0068ff;
-					paint-order: stroke fill;
-					text-shadow: -1.5px -1.5px 0 #0068ff, 1.5px -1.5px 0 #0068ff, -1.5px 1.5px 0 #0068ff, 1.5px 1.5px 0 #0068ff;
-					margin-left: 2px;
-				}
-
-			.zalo-subtitle {
-				color: #333;
-				font-size: 16px;
-				text-align: center;
-				line-height: 1.5;
-				margin-bottom: 22px;
-			}
-
-			.account-login-box {
-				background: #ffffff;
-				width: 100%;
-				max-width: 450px;
-				border-radius: 14px;
-				box-shadow: 0 10px 32px rgba(0, 50, 130, 0.08);
-				overflow: hidden;
-			}
-
-			.zalo-card-header {
-				padding: 18px 24px;
-				text-align: center;
-				font-weight: 700;
-				font-size: 16.5px;
-				color: #111;
-				border-bottom: 1px solid #eef0f3;
-			}
-
-			.zalo-card-body {
-				padding: 26px 38px 28px 38px;
-			}
-
-			.zalo-input-group {
-				display: flex;
-				align-items: center;
-				border-bottom: 1px solid #dce1e7;
-				padding: 10px 4px;
-				margin-bottom: 14px;
-			}
-
-				.zalo-input-group:focus-within {
-					border-bottom-color: #0068ff;
-				}
-
-			.zalo-input-icon {
-				color: #555;
-				font-size: 17px;
-				width: 28px;
-				text-align: center;
-				margin-right: 10px;
-			}
-
-			.zalo-country-code {
-				font-weight: 600;
-				font-size: 14.5px;
-				color: #222;
-				padding-right: 14px;
-				margin-right: 14px;
-				border-right: 1px solid #e2e5ea;
-				white-space: nowrap;
-			}
-
-			.zalo-input {
-				border: none;
-				outline: none;
-				width: 100%;
-				font-size: 14.5px;
-				color: #111;
-				background: transparent;
-			}
-
-			.btn-zalo-primary {
-				background-color: #0190f3;
-				border: none;
-				color: #ffffff;
-				font-weight: 600;
-				font-size: 15px;
-				padding: 12px;
-				border-radius: 6px;
-				width: 100%;
-				margin-top: 10px;
-			}
-
-				.btn-zalo-primary:hover {
-					background-color: #0068ff;
-					color: #ffffff;
-				}
-
-			.zalo-link {
-				color: #0068ff;
-				font-size: 13.5px;
-				font-weight: 600;
-				text-decoration: none;
-			}
-
-			.zalo-toast-container {
-				position: fixed;
-				top: 20px;
-				right: 20px;
-				z-index: 9999;
-				display: flex;
-				flex-direction: column;
-				gap: 10px;
-				max-width: 400px;
-			}
-
-			.zalo-toast-item {
-				display: flex;
-				align-items: center;
-				gap: 12px;
-				padding: 14px 18px;
-				border-radius: 12px;
-				color: #ffffff;
-				font-size: 14.5px;
-				font-weight: 500;
-				box-shadow: 0 10px 28px rgba(0, 0, 0, 0.16);
-			}
-
-			.zalo-toast-success {
-				background: linear-gradient(135deg, #10b981 0%, #059669 100%);
-			}
-
-			.zalo-toast-error {
-				background: linear-gradient(135deg, #ef4444 0%, #dc2626 100%);
-			}
-	</style>
+	<link rel="stylesheet" href="~/css/account/auth-split.css" asp-append-version="true" />
 </head>
-<body>
-	<div class="zalo-toast-container">
-		@if (TempData["SuccessMessage"] != null)
-		{
-			<div class="zalo-toast-item zalo-toast-success">
-				<i class="bi bi-check-circle-fill fs-5"></i>
-				<div class="flex-grow-1">@TempData["SuccessMessage"]</div>
-				<button type="button" class="btn-close btn-close-white btn-sm" onclick="this.parentElement.remove()"></button>
-			</div>
-		}
-		@if (TempData["ErrorMessage"] != null)
-		{
-			<div class="zalo-toast-item zalo-toast-error">
-				<i class="bi bi-exclamation-triangle-fill fs-5"></i>
-				<div class="flex-grow-1">@TempData["ErrorMessage"]</div>
-				<button type="button" class="btn-close btn-close-white btn-sm" onclick="this.parentElement.remove()"></button>
-			</div>
-		}
+<body class="auth-body">
+	<div class="auth-bg" aria-hidden="true">
+		<canvas id="authWallpaperCanvas" class="auth-wallpaper-canvas"></canvas>
+		<svg class="auth-horizon" viewBox="0 0 1440 220" preserveAspectRatio="none">
+			<defs>
+				<linearGradient id="ridgeGlowReg" x1="0%" y1="0%" x2="100%" y2="0%">
+					<stop offset="0%" stop-color="#22d3ee" stop-opacity="0.35" />
+					<stop offset="50%" stop-color="#6366f1" stop-opacity="0.45" />
+					<stop offset="100%" stop-color="#38bdf8" stop-opacity="0.3" />
+				</linearGradient>
+			</defs>
+			<path d="M0,165 C210,95 390,150 610,115 C830,80 1050,155 1270,105 C1350,86 1405,105 1440,120 L1440,220 L0,220 Z"
+				  fill="rgba(7, 17, 42, 0.55)" stroke="url(#ridgeGlowReg)" stroke-width="1.5" />
+			<path d="M0,188 C260,130 480,192 740,148 C980,108 1190,185 1440,145 L1440,220 L0,220 Z"
+				  fill="rgba(5, 12, 31, 0.78)" />
+			<path d="M0,204 C320,170 680,210 1020,178 C1220,160 1350,185 1440,192 L1440,220 L0,220 Z"
+				  fill="rgba(3, 8, 22, 0.94)" />
+		</svg>
 	</div>
 
-	<a asp-controller="Account" asp-action="Login" class="zalo-brand">
-		<span class="text-zalo">Chetas</span><span class="text-clone">Chat</span>
-	</a>
-	<div class="zalo-subtitle">
-		Đăng ký tài khoản ChetasChat<br />
-		Mỗi Email hoặc Số điện thoại chỉ tạo được 1 tài khoản duy nhất
-	</div>
+	<main class="auth-shell">
+		<!-- CỘT TRÁI: THƯƠNG HIỆU & KHUNG TRÒ CHUYỆN DEMO -->
+		<section class="auth-showcase">
+			<a asp-controller="Account" asp-action="Login" class="brand-lockup">
+				<img src="~/images/chetaschat-logo.svg" alt="ChetasChat Logo" class="brand-logo-svg" />
+				<div class="brand-wordmark">Chetas<span>Chat</span></div>
+			</a>
 
-	<div class="account-login-box">
-		<div class="zalo-card-header">Tạo tài khoản mới</div>
+			<div class="mockup-chat-card" aria-hidden="true">
+				<div class="mockup-header">
+					<div class="mockup-peer">
+						<div class="mockup-avatar">CC</div>
+						<div>
+							<div class="mockup-peer-name">Nhóm ChetasChat</div>
+							<div class="mockup-peer-sub">● 4 thành viên đang trực tuyến</div>
+						</div>
+					</div>
+					<span class="badge rounded-pill bg-primary bg-opacity-25 text-info fw-normal">Trực tuyến</span>
+				</div>
 
-		<div class="zalo-card-body">
+				<div class="mockup-pin">
+					<i class="bi bi-pin-angle-fill text-warning"></i>
+					<span class="text-truncate">Họp rà soát bản phát hành mới lúc 20:00 tối nay nhé!</span>
+				</div>
+
+				<div class="mockup-messages">
+					<div class="mockup-bubble in">Mọi người đã nhận được tệp báo cáo chưa ạ?</div>
+					<div class="mockup-bubble out">Rồi nha, mình vừa ghim lên đầu nhóm rồi 👍</div>
+					<div class="mockup-bubble in">Tuyệt vời, lát bật gọi thoại trao đổi nhanh nhé!</div>
+				</div>
+
+				<div class="mockup-typing">
+					<span class="typing-dots"><span></span><span></span><span></span></span>
+					<span>Minh Anh đang soạn tin...</span>
+				</div>
+			</div>
+		</section>
+
+		<!-- CỘT PHẢI: FORM ĐĂNG KÝ -->
+		<section class="auth-card">
+			<div class="auth-tabs">
+				<a asp-controller="Account" asp-action="Login" class="auth-tab">Đăng nhập</a>
+				<a asp-controller="Account" asp-action="Register" class="auth-tab active">Đăng ký</a>
+			</div>
+
+			<h2 class="auth-card-title">Tạo tài khoản mới</h2>
+			<p class="auth-card-sub">Mỗi Email hoặc Số điện thoại chỉ tạo được 1 tài khoản duy nhất</p>
+
+			@if (TempData["SuccessMessage"] != null)
+			{
+				<div class="alert alert-success d-flex align-items-center gap-2 py-2 small rounded-3">
+					<i class="bi bi-check-circle-fill"></i>
+					<span>@TempData["SuccessMessage"]</span>
+				</div>
+			}
+			@if (TempData["ErrorMessage"] != null)
+			{
+				<div class="alert alert-danger d-flex align-items-center gap-2 py-2 small rounded-3">
+					<i class="bi bi-exclamation-triangle-fill"></i>
+					<span>@TempData["ErrorMessage"]</span>
+				</div>
+			}
+
 			<form asp-controller="Account" asp-action="Register" method="post">
 				@Html.AntiForgeryToken()
-				<div asp-validation-summary="ModelOnly" class="alert alert-danger py-2 small"></div>
+				<div asp-validation-summary="ModelOnly" class="alert alert-danger py-2 small rounded-3"></div>
 
-				<div class="zalo-input-group">
-					<span class="zalo-input-icon"><i class="bi bi-person-fill"></i></span>
-					<input asp-for="DisplayName" class="zalo-input" placeholder="Tên hiển thị (VD: An Nguyễn)" />
+				<div class="auth-field-wrap">
+					<label asp-for="DisplayName" class="auth-field-label">Tên hiển thị <span class="text-danger">*</span></label>
+					<div class="auth-field">
+						<i class="bi bi-person-fill auth-field-icon"></i>
+						<input asp-for="DisplayName" class="auth-input" placeholder="VD: An Nguyễn" />
+					</div>
+					<span asp-validation-for="DisplayName" class="text-danger small d-block mt-1"></span>
 				</div>
-				<span asp-validation-for="DisplayName" class="text-danger small d-block mb-2"></span>
 
-				<div class="zalo-input-group">
-					<span class="zalo-input-icon"><i class="bi bi-calendar-event-fill"></i></span>
-					<input asp-for="DateOfBirth" type="date" class="zalo-input" max="@DateTime.Today.ToString("yyyy-MM-dd")" />
+				<div class="auth-field-wrap">
+					<label asp-for="DateOfBirth" class="auth-field-label">Ngày sinh <span class="text-danger">*</span></label>
+					<div class="auth-field">
+						<i class="bi bi-calendar-event-fill auth-field-icon"></i>
+						<input asp-for="DateOfBirth" type="date" class="auth-input" max="@DateTime.Today.ToString("yyyy-MM-dd")" />
+					</div>
+					<span asp-validation-for="DateOfBirth" class="text-danger small d-block mt-1"></span>
 				</div>
-				<span asp-validation-for="DateOfBirth" class="text-danger small d-block mb-2"></span>
 
-				<div class="zalo-input-group">
-					<span class="zalo-input-icon"><i class="bi bi-envelope-fill"></i></span>
-					<input asp-for="Email" class="zalo-input" placeholder="Email đăng nhập (VD: an@example.com)" />
+				<div class="auth-field-wrap">
+					<label asp-for="Email" class="auth-field-label">Email đăng nhập <span class="text-danger">*</span></label>
+					<div class="auth-field">
+						<i class="bi bi-envelope-fill auth-field-icon"></i>
+						<input asp-for="Email" class="auth-input" placeholder="VD: an@example.com" />
+					</div>
+					<span asp-validation-for="Email" class="text-danger small d-block mt-1"></span>
 				</div>
-				<span asp-validation-for="Email" class="text-danger small d-block mb-2"></span>
 
-				<div class="zalo-input-group">
-					<span class="zalo-input-icon"><i class="bi bi-phone"></i></span>
-					<span class="zalo-country-code">+84</span>
-					<input asp-for="PhoneNumber" class="zalo-input" placeholder="Số điện thoại (tra cứu bạn bè)" />
+				<div class="auth-field-wrap">
+					<label asp-for="PhoneNumber" class="auth-field-label">Số điện thoại (tra cứu bạn bè)</label>
+					<div class="auth-field">
+						<i class="bi bi-phone auth-field-icon"></i>
+						<span class="auth-country-code">+84</span>
+						<input asp-for="PhoneNumber" class="auth-input" placeholder="Nhập số điện thoại" />
+					</div>
+					<span asp-validation-for="PhoneNumber" class="text-danger small d-block mt-1"></span>
 				</div>
-				<span asp-validation-for="PhoneNumber" class="text-danger small d-block mb-2"></span>
 
-				<div class="alert alert-info d-flex align-items-start gap-2 py-2 px-3 small mb-3">
+				<div class="alert alert-info d-flex align-items-start gap-2 py-2 px-3 small mb-3 rounded-3">
 					<i class="bi bi-info-circle-fill mt-1"></i>
 					<span>Hệ thống sẽ tự động tạo mật khẩu bảo mật và gửi tới email đăng ký của bạn.</span>
 				</div>
 
-				<button type="submit" class="btn-zalo-primary">Đăng ký tài khoản</button>
+				<button type="submit" class="btn-auth-submit">Đăng ký tài khoản</button>
 			</form>
 
-			<div class="text-center mt-4 pt-2 border-top">
-				<span class="text-muted small">Đã có tài khoản ChetasChat?</span>
-				<a asp-controller="Account" asp-action="Login" class="zalo-link ms-1">Đăng nhập ngay</a>
+			<div class="auth-footer-switch">
+				Đã có tài khoản ChetasChat?
+				<a asp-controller="Account" asp-action="Login" class="auth-link ms-1">Đăng nhập ngay</a>
 			</div>
-		</div>
-	</div>
+		</section>
+	</main>
 
-	<script>
-			setTimeout(function() {
-				document.querySelectorAll('.zalo-toast-item').forEach(function(el) {
-					el.style.transition = 'opacity 0.4s ease';
-					el.style.opacity = '0';
-					setTimeout(function() { el.remove(); }, 400);
-				});
-			}, 4500);
-	</script>
+	<script src="~/js/account/auth-wallpaper.js" asp-append-version="true"></script>
 </body>
 </html>
