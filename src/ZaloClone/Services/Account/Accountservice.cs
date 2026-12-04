@@ -140,28 +140,47 @@ public class AccountService : IAccountService
                      + $"<p>Mật khẩu tạm thời của bạn là: <strong style='font-size:18px;color:#0068ff;'>{System.Net.WebUtility.HtmlEncode(generatedPassword)}</strong></p>"
                      + "<p>Vui lòng đăng nhập và đổi sang mật khẩu mới ngay trong lần đăng nhập đầu tiên.</p>";
 
+        // Lưu trước rồi mới gửi mail: nếu lưu lỗi thì người dùng không nhận mật khẩu của tài khoản không tồn tại (#28)
+        _db.Users.Add(user);
+        await _db.SaveChangesAsync();
+
+        bool sent;
         try
         {
-            var sent = await _emailSender.SendEmailAsync(user.Email, subject, htmlBody, containsSensitiveSecret: true);
-            if (!sent)
-            {
-                return ApiResponse<User>.Fail("Hệ thống gửi email chưa được cấu hình SMTP nên không thể gửi mật khẩu. Tài khoản chưa được tạo, vui lòng kiểm tra cấu hình email.");
-            }
+            sent = await _emailSender.SendEmailAsync(user.Email, subject, htmlBody, containsSensitiveSecret: true);
         }
         catch
         {
+            await RemoveUnconfirmedUserAsync(user);
             return ApiResponse<User>.Fail("Không thể gửi email chứa mật khẩu tới địa chỉ của bạn. Tài khoản chưa được tạo, vui lòng kiểm tra lại email hoặc thử lại sau.");
         }
 
-        _db.Users.Add(user);
-        await _db.SaveChangesAsync();
+        // Máy dev chưa cấu hình SMTP: vẫn cho đăng ký để test, hiện mật khẩu tạm thời trên màn hình (#28)
+        var devFallback = !sent && _env.IsDevelopment();
+        if (!sent && !devFallback)
+        {
+            await RemoveUnconfirmedUserAsync(user);
+            return ApiResponse<User>.Fail("Hệ thống gửi email chưa được cấu hình SMTP nên không thể gửi mật khẩu. Tài khoản chưa được tạo, vui lòng kiểm tra cấu hình email.");
+        }
 
         if (model.DateOfBirth.HasValue)
         {
             await SaveBirthDateAsync(user.Id, model.DateOfBirth.Value);
         }
 
+        if (devFallback)
+        {
+            return ApiResponse<User>.Ok(user,
+                $"[Chế độ phát triển] Chưa cấu hình SMTP nên không gửi được email. Mật khẩu tạm thời của {user.Email} là: {generatedPassword}");
+        }
+
         return ApiResponse<User>.Ok(user, $"Mật khẩu đã được gửi tới email {user.Email}. Vui lòng kiểm tra hộp thư để đăng nhập.");
+    }
+
+    private async Task RemoveUnconfirmedUserAsync(User user)
+    {
+        _db.Users.Remove(user);
+        await _db.SaveChangesAsync();
     }
 
     public async Task<ApiResponse<User>> ValidateLoginAsync(LoginViewModel model)

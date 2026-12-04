@@ -267,8 +267,36 @@ public class AccountTests(ZaloAppFactory factory)
         }));
     }
 
+    [Fact(DisplayName = "ACC-27 Máy dev chưa cấu hình SMTP vẫn đăng ký được và hiện mật khẩu tạm thời")]
+    public async Task RegisterAsync_DevelopmentWithoutSmtp_CreatesUserAndShowsPassword()
+    {
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var passwordHasher = scope.ServiceProvider.GetRequiredService<IPasswordHasher<User>>();
+        var fileStorageService = scope.ServiceProvider.GetRequiredService<IFileStorageService>();
+        var env = scope.ServiceProvider.GetRequiredService<IWebHostEnvironment>();
+        var originalEnvironment = env.EnvironmentName;
+        env.EnvironmentName = "Development";
+        try
+        {
+            var service = new AccountService(db, passwordHasher, fileStorageService, env, new FakeEmailSender { Result = false });
+            var email = $"dev-no-smtp-{Guid.NewGuid():N}@zalo.local";
+
+            var result = await service.RegisterAsync(new RegisterViewModel { DisplayName = "Người Dùng Dev", Email = email });
+
+            Assert.True(result.Success, result.Message);
+            Assert.Contains("Mật khẩu tạm thời", result.Message);
+            Assert.True(await db.Users.AnyAsync(u => u.Email == email && u.MustChangePassword));
+        }
+        finally
+        {
+            env.EnvironmentName = originalEnvironment;
+        }
+    }
+
     private sealed class FakeEmailSender : IEmailSender
     {
+        public bool Result { get; init; } = true;
         public string LastToEmail { get; private set; } = string.Empty;
         public string LastHtmlBody { get; private set; } = string.Empty;
         public bool LastContainsSensitiveSecret { get; private set; }
@@ -283,7 +311,7 @@ public class AccountTests(ZaloAppFactory factory)
             LastToEmail = toEmail;
             LastHtmlBody = htmlBody;
             LastContainsSensitiveSecret = containsSensitiveSecret;
-            return Task.FromResult(true);
+            return Task.FromResult(Result);
         }
     }
 }
