@@ -160,7 +160,16 @@ Code liên quan: `Controllers/FriendController.cs`, `Controllers/FriendChatContr
 
 ### 6. Chặn người dùng (BLK) — Hào
 
-_P.Long soạn._
+Code liên quan: `FriendRequestService.BlockAsync`, `ChatService.ValidateSendPermissionAsync`.
+
+| ID | Tình huống | Tiền điều kiện | Các bước | Mong đợi | Kết quả | Issue |
+|---|---|---|---|---|---|---|
+| BLK-01 | Chặn bạn bè | A, B là bạn | A chặn B | Hai người không còn là bạn; lời mời đang chờ giữa hai người bị hủy | ✅ Pass (tự động) | |
+| BLK-02 | Không tìm thấy nhau | A đã chặn B | B tìm email của A | Báo "Không tìm thấy người dùng." | ✅ Pass (tự động) | |
+| BLK-03 | Không gửi lời mời được | A đã chặn B | B gửi lời mời kết bạn cho A | Bị từ chối | ✅ Pass (tự động) | |
+| BLK-04 | Không nhắn tin trong hội thoại cũ | A, B đã có hội thoại 1-1 | A chặn B → B gửi tin; A gửi tin | Cả hai đều bị từ chối, báo "đã chặn nhau" | ✅ Pass (tự động) | |
+| BLK-05 | Nút Nhắn tin sau khi bị chặn | A đã chặn B | B bấm Nhắn tin với A | Bị từ chối | ✅ Pass (tự động) | |
+| BLK-06 | Bỏ chặn | A đã chặn B | A tìm nút / trang Bỏ chặn | Có nút Bỏ chặn; bỏ chặn xong tìm thấy nhau và kết bạn lại được. **Hiện code không có chức năng Bỏ chặn** (không có API, không có nút) | ❌ Fail | #43 |
 
 ### 7. Nhóm chat (GRP) — Hải
 
