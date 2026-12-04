@@ -198,6 +198,20 @@ public class ChatService : IChatService
         });
     }
 
+    /// <summary>
+    /// Nhóm SignalR "user:{id}" của các thành viên đang còn trong hội thoại.
+    /// Dùng thay cho "conv:{id}" (chỉ được gán lúc kết nối) để thành viên vừa được thêm
+    /// cũng nhận sự kiện và người đã rời/bị xóa không còn nhận nữa (#29, #30).
+    /// </summary>
+    private async Task<List<string>> GetActiveMemberUserGroupsAsync(Guid conversationId)
+    {
+        var memberIds = await _context.ConversationMembers
+            .Where(m => m.ConversationId == conversationId && m.LeftAt == null)
+            .Select(m => m.UserId)
+            .ToListAsync();
+        return memberIds.Select(ChatHub.GetUserGroupName).ToList();
+    }
+
     private async Task<(bool Allowed, string? Error, List<Guid> MemberIds)> ValidateSendPermissionAsync(Guid conversationId, Guid senderId)
     {
         var activeMemberIds = await _context.ConversationMembers
@@ -524,7 +538,7 @@ public class ChatService : IChatService
 
         await _context.SaveChangesAsync();
 
-        await _hubContext.Clients.Group(ChatHub.GetConversationGroupName(message.ConversationId))
+        await _hubContext.Clients.Groups(await GetActiveMemberUserGroupsAsync(message.ConversationId))
             .SendAsync("MessageRecalled", new { messageId = message.Id, conversationId = message.ConversationId });
 
         return ApiResponse.Ok("Đã thu hồi tin nhắn.");
@@ -587,7 +601,7 @@ public class ChatService : IChatService
         var senderName = message.Sender?.DisplayName ?? "Hệ thống";
         var content = message.Content ?? "";
 
-        await _hubContext.Clients.Group(ChatHub.GetConversationGroupName(message.ConversationId))
+        await _hubContext.Clients.Groups(await GetActiveMemberUserGroupsAsync(message.ConversationId))
             .SendAsync("MessagePinned", new
             {
                 conversationId = message.ConversationId,

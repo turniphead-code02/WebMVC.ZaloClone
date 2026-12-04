@@ -288,6 +288,7 @@ document.addEventListener("DOMContentLoaded", function () {
     });
     // Nhận sự kiện Thu hồi tin nhắn real-time từ Server
     connection.on("MessageRecalled", function (data) {
+        if (data.conversationId && data.conversationId !== activeConvId) return;
         const row = document.querySelector(`.msg-row[data-message-id="${data.messageId}"]`);
         if (row) {
             const bubble = row.querySelector(".msg-bubble");
