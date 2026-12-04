@@ -117,9 +117,15 @@ public class BlockTests(ZaloAppFactory factory)
 
         await PostFormWithTokenAsync(clientA, "/Friend/Block", Form(("friendId", b.Id.ToString())));
         var unblockOk = await SuccessAsync(await PostFormWithTokenAsync(clientA, "/Friend/Unblock", Form(("targetUserId", b.Id.ToString()))));
+        var foundByA = await clientA.GetFromJsonAsync<JsonElement>(
+            $"/Friend/FindUser?keyword={Uri.EscapeDataString(b.Email)}");
+        var foundByB = await clientB.GetFromJsonAsync<JsonElement>(
+            $"/Friend/FindUser?keyword={Uri.EscapeDataString(a.Email)}");
         var reqAfterUnblock = await SuccessAsync(await PostFormWithTokenAsync(clientB, "/Friend/SendRequest", Form(("receiverId", a.Id.ToString()))));
 
         Assert.True(unblockOk);
+        Assert.True(foundByA.GetProperty("success").GetBoolean());
+        Assert.True(foundByB.GetProperty("success").GetBoolean());
         Assert.True(reqAfterUnblock);
         await factory.WithDbAsync(async db =>
             Assert.False(await db.UserBlocks.AnyAsync(x => x.BlockerId == a.Id && x.BlockedId == b.Id)));
