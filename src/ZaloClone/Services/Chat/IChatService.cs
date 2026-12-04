@@ -13,6 +13,26 @@ public class ChatMessageDetailDto : MessageDto
     public string? ReplyToSenderName { get; set; }
     public string? ReplyToContent { get; set; }
     public bool IsPinned { get; set; }
+    public List<MessageReactionSummaryDto> Reactions { get; set; } = new();
+}
+
+public class MessageReactionSummaryDto
+{
+    public string Emoji { get; set; } = string.Empty;
+    public int Count { get; set; }
+    public bool ReactedByMe { get; set; }
+    public List<Guid> UserIds { get; set; } = new();
+    public List<string> UserNames { get; set; } = new();
+}
+
+public class MessageSearchHitDto
+{
+    public Guid MessageId { get; set; }
+    public string SenderName { get; set; } = string.Empty;
+    public string? SenderAvatar { get; set; }
+    public string Content { get; set; } = string.Empty;
+    public string MessageType { get; set; } = "Text";
+    public string FormattedTime { get; set; } = string.Empty;
 }
 
 /// <summary>
@@ -44,4 +64,6 @@ public interface IChatService
     Task<ApiResponse> RecallMessageAsync(Guid messageId, Guid userId);
     Task<ApiResponse<ChatMessageDetailDto>> TogglePinMessageAsync(Guid messageId, Guid userId);
     Task<ApiResponse<List<AttachmentDto>>> GetAttachmentsAsync(Guid conversationId, Guid userId);
+    Task<ApiResponse<List<MessageReactionSummaryDto>>> ToggleReactionAsync(Guid messageId, Guid userId, string emoji);
+    Task<ApiResponse<List<MessageSearchHitDto>>> SearchMessagesAsync(Guid conversationId, Guid userId, string query, int limit = 30);
 }

@@ -383,6 +383,47 @@ namespace ZaloClone.Migrations
                     b.ToTable("message_attachments", (string)null);
                 });
 
+            modelBuilder.Entity("ZaloClone.Models.Entities.MessageReaction", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<string>("Emoji")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("emoji");
+
+                    b.Property<Guid>("MessageId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("message_id");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("user_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_message_reactions");
+
+                    b.HasIndex("MessageId")
+                        .HasDatabaseName("idx_message_reactions_message_id");
+
+                    b.HasIndex("UserId")
+                        .HasDatabaseName("ix_message_reactions_user_id");
+
+                    b.HasIndex("MessageId", "UserId", "Emoji")
+                        .IsUnique()
+                        .HasDatabaseName("uq_message_reaction_user_emoji");
+
+                    b.ToTable("message_reactions", (string)null);
+                });
+
             modelBuilder.Entity("ZaloClone.Models.Entities.User", b =>
                 {
                     b.Property<Guid>("Id")
@@ -680,6 +721,27 @@ namespace ZaloClone.Migrations
                     b.Navigation("Message");
                 });
 
+            modelBuilder.Entity("ZaloClone.Models.Entities.MessageReaction", b =>
+                {
+                    b.HasOne("ZaloClone.Models.Entities.Message", "Message")
+                        .WithMany("Reactions")
+                        .HasForeignKey("MessageId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_message_reactions_messages_message_id");
+
+                    b.HasOne("ZaloClone.Models.Entities.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_message_reactions_users_user_id");
+
+                    b.Navigation("Message");
+
+                    b.Navigation("User");
+                });
+
             modelBuilder.Entity("ZaloClone.Models.Entities.UserBlock", b =>
                 {
                     b.HasOne("ZaloClone.Models.Entities.User", "Blocked")
@@ -713,6 +775,8 @@ namespace ZaloClone.Migrations
             modelBuilder.Entity("ZaloClone.Models.Entities.Message", b =>
                 {
                     b.Navigation("Attachments");
+
+                    b.Navigation("Reactions");
 
                     b.Navigation("Replies");
                 });

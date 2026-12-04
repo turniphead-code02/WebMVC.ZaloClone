@@ -211,6 +211,9 @@
 						</div>
 					</div>
 					<div class="header-actions">
+						<button class="btn-more-options" id="btnOpenConvSearch" type="button" title="Tìm kiếm tin nhắn trong hội thoại">
+							<i class="bi bi-search"></i>
+						</button>
 						<button class="btn-call @(activeConv.IsGroup ? "d-none" : "")" id="btnStartCall" type="button" title="Bắt đầu cuộc gọi thoại WebRTC">
 							<i class="bi bi-telephone-fill"></i>
 							<span>Gọi thoại</span>
@@ -220,6 +223,26 @@
 						</button>
 					</div>
 				</header>
+
+				<!-- Thanh tìm kiếm tin nhắn trong hội thoại -->
+				<div id="convSearchPanel" class="conv-search-panel d-none">
+					<div class="conv-search-input-row">
+						<i class="bi bi-search text-muted"></i>
+						<input type="text" id="convSearchInput" class="conv-search-input" placeholder="Tìm tin nhắn (hỗ trợ không dấu)..." autocomplete="off" />
+						<span id="convSearchCount" class="small text-muted text-nowrap"></span>
+						<button type="button" id="btnCloseConvSearch" class="btn-close btn-sm" aria-label="Đóng tìm kiếm"></button>
+					</div>
+					<div id="convSearchResults" class="conv-search-results d-none"></div>
+				</div>
+
+				<!-- Lớp phủ kéo-thả tệp / ảnh -->
+				<div id="chatDropOverlay" class="chat-drop-overlay d-none">
+					<div class="chat-drop-box">
+						<i class="bi bi-cloud-arrow-up-fill display-4 text-primary mb-2"></i>
+						<h6 class="fw-bold mb-1">Thả ảnh hoặc tệp vào đây để gửi</h6>
+						<p class="small text-muted mb-0">Hỗ trợ ảnh tối đa 10 MB • Tệp đính kèm tối đa 50 MB</p>
+					</div>
+				</div>
 
 				<!-- Message stream box -->
 				<div class="chat-stream-box" id="chatStream">
@@ -258,6 +281,26 @@
 
 				<!-- Typing indicator -->
 				<div id="typingIndicator" class="typing-indicator-bar d-none"></div>
+
+				<!-- Xem trước ảnh dán Ctrl+V / tệp kéo-thả trước khi gửi -->
+				<div id="pendingFilePreviewBar" class="pending-file-bar d-none">
+					<div class="d-flex align-items-center gap-3 min-width-0">
+						<img id="pendingFileThumb" src="" alt="Xem trước" class="pending-file-thumb d-none" />
+						<div id="pendingFileIcon" class="pending-file-icon d-none">
+							<i class="bi bi-file-earmark-arrow-up fs-4 text-primary"></i>
+						</div>
+						<div class="min-width-0">
+							<div id="pendingFileName" class="fw-semibold small text-truncate"></div>
+							<div id="pendingFileMeta" class="text-muted" style="font-size: 11.5px;"></div>
+						</div>
+					</div>
+					<div class="d-flex align-items-center gap-2 flex-shrink-0">
+						<button type="button" id="btnSendPendingFile" class="btn btn-primary btn-sm rounded-pill px-3 fw-semibold">
+							<i class="bi bi-send-fill me-1"></i>Gửi ngay
+						</button>
+						<button type="button" id="btnCancelPendingFile" class="btn-close btn-sm" aria-label="Hủy tệp chờ gửi"></button>
+					</div>
+				</div>
 
 				<!-- Input bar -->
 				<footer class="chat-input-bar">
@@ -468,6 +511,26 @@
 					<button type="button" id="btnEndCall" class="btn btn-danger rounded-circle" style="width: 48px; height: 48px;" title="Kết thúc">
 						<i class="bi bi-telephone-x-fill"></i>
 					</button>
+				</div>
+			</div>
+		</div>
+	</div>
+
+	<!-- MODAL LIGHTBOX XEM ẢNH TRONG CHAT -->
+	<div class="modal fade" id="chatImageLightboxModal" tabindex="-1" aria-hidden="true">
+		<div class="modal-dialog modal-dialog-centered modal-xl">
+			<div class="modal-content bg-dark text-white border-0 rounded-4 overflow-hidden shadow-lg">
+				<div class="modal-header border-secondary py-2 px-3">
+					<h6 class="modal-title mb-0 text-truncate me-3" id="lightboxImageTitle">Xem ảnh</h6>
+					<div class="d-flex align-items-center gap-2">
+						<a id="lightboxDownloadBtn" href="#" download class="btn btn-sm btn-outline-light rounded-pill px-3">
+							<i class="bi bi-download me-1"></i>Tải về
+						</a>
+						<button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Đóng"></button>
+					</div>
+				</div>
+				<div class="modal-body text-center p-3" style="background: rgba(2, 6, 23, 0.92);">
+					<img id="lightboxImageEl" src="" alt="Xem ảnh phóng to" class="img-fluid rounded-3" style="max-height: 82vh; object-fit: contain;" />
 				</div>
 			</div>
 		</div>

@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Text;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.SignalR;
@@ -26,8 +28,42 @@ public class ChatService : IChatService
     private static readonly TimeSpan VietnamOffset = TimeSpan.FromHours(7);
     private static readonly string[] AllowedImageExts = { ".jpg", ".jpeg", ".png", ".webp", ".gif" };
     private static readonly string[] AllowedFileExts = { ".pdf", ".docx", ".xlsx", ".pptx", ".zip", ".txt" };
+    private static readonly HashSet<string> AllowedReactionEmojis = new(StringComparer.Ordinal) { "👍", "❤️", "😂", "😮", "😢", "🔥" };
 
     private static string FormatVietnamTime(DateTimeOffset dt) => dt.ToOffset(VietnamOffset).ToString("HH:mm");
+
+    private static List<MessageReactionSummaryDto> BuildReactionSummaries(IEnumerable<MessageReaction> reactions, Guid currentUserId)
+    {
+        return reactions
+            .GroupBy(r => r.Emoji)
+            .Select(g => new MessageReactionSummaryDto
+            {
+                Emoji = g.Key,
+                Count = g.Count(),
+                ReactedByMe = g.Any(r => r.UserId == currentUserId),
+                UserIds = g.Select(r => r.UserId).Distinct().ToList(),
+                UserNames = g.Select(r => r.User?.DisplayName ?? "Người dùng").Distinct().ToList()
+            })
+            .OrderByDescending(x => x.Count)
+            .ThenBy(x => x.Emoji, StringComparer.Ordinal)
+            .ToList();
+    }
+
+    private static string NormalizeVietnamese(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return string.Empty;
+        var decomposed = text.Trim().Normalize(NormalizationForm.FormD);
+        var sb = new StringBuilder(decomposed.Length);
+        foreach (var ch in decomposed)
+        {
+            if (CharUnicodeInfo.GetUnicodeCategory(ch) == UnicodeCategory.NonSpacingMark)
+            {
+                continue;
+            }
+            sb.Append(ch == 'đ' ? 'd' : ch == 'Đ' ? 'D' : ch);
+        }
+        return sb.ToString().Normalize(NormalizationForm.FormC).ToLowerInvariant();
+    }
 
     public ChatService(
         AppDbContext context,
@@ -137,6 +173,8 @@ public class ChatService : IChatService
         var rawList = await query
             .Include(m => m.Sender)
             .Include(m => m.Attachments)
+            .Include(m => m.Reactions)
+                .ThenInclude(r => r.User)
             .Include(m => m.ReplyTo)
                 .ThenInclude(r => r!.Sender)
             .OrderByDescending(m => m.CreatedAt)
@@ -173,7 +211,10 @@ public class ChatService : IChatService
             IsPinned = m.IsPinned && !m.IsRecalled,
             Attachments = m.IsRecalled
                 ? new List<AttachmentDto>()
-                : m.Attachments.OrderBy(a => a.CreatedAt).Select(MapAttachmentDto).ToList()
+                : m.Attachments.OrderBy(a => a.CreatedAt).Select(MapAttachmentDto).ToList(),
+            Reactions = m.IsRecalled
+                ? new List<MessageReactionSummaryDto>()
+                : BuildReactionSummaries(m.Reactions, userId)
         })
         .ToList();
 
@@ -542,6 +583,7 @@ public class ChatService : IChatService
     {
         var message = await _context.Messages
             .Include(m => m.Attachments)
+            .Include(m => m.Reactions)
             .FirstOrDefaultAsync(m => m.Id == messageId);
         if (message == null)
         {
@@ -569,6 +611,10 @@ public class ChatService : IChatService
         if (message.Attachments.Count > 0)
         {
             _context.MessageAttachments.RemoveRange(message.Attachments);
+        }
+        if (message.Reactions.Count > 0)
+        {
+            _context.MessageReactions.RemoveRange(message.Reactions);
         }
 
         message.IsRecalled = true;
@@ -725,6 +771,134 @@ public class ChatService : IChatService
             .ToListAsync();
 
         return ApiResponse<List<AttachmentDto>>.Ok(attachments);
+    }
+
+    public async Task<ApiResponse<List<MessageReactionSummaryDto>>> ToggleReactionAsync(Guid messageId, Guid userId, string emoji)
+    {
+        var normalizedEmoji = (emoji ?? string.Empty).Trim();
+        if (!AllowedReactionEmojis.Contains(normalizedEmoji))
+        {
+            return ApiResponse<List<MessageReactionSummaryDto>>.Fail("Biểu tượng cảm xúc không hợp lệ.");
+        }
+
+        var message = await _context.Messages
+            .AsNoTracking()
+            .FirstOrDefaultAsync(m => m.Id == messageId);
+        if (message == null)
+        {
+            return ApiResponse<List<MessageReactionSummaryDto>>.Fail("Không tìm thấy tin nhắn.");
+        }
+
+        if (message.IsRecalled || string.Equals(message.MessageType, "System", StringComparison.OrdinalIgnoreCase))
+        {
+            return ApiResponse<List<MessageReactionSummaryDto>>.Fail("Không thể thả cảm xúc cho tin nhắn này.");
+        }
+
+        var perm = await ValidateSendPermissionAsync(message.ConversationId, userId);
+        if (!perm.Allowed)
+        {
+            return ApiResponse<List<MessageReactionSummaryDto>>.Fail(perm.Error ?? "Không có quyền thao tác trong cuộc trò chuyện này.");
+        }
+
+        var existing = await _context.MessageReactions
+            .FirstOrDefaultAsync(r => r.MessageId == messageId && r.UserId == userId && r.Emoji == normalizedEmoji);
+
+        if (existing != null)
+        {
+            _context.MessageReactions.Remove(existing);
+        }
+        else
+        {
+            _context.MessageReactions.Add(new MessageReaction
+            {
+                Id = Guid.NewGuid(),
+                MessageId = messageId,
+                UserId = userId,
+                Emoji = normalizedEmoji,
+                CreatedAt = DateTimeOffset.UtcNow
+            });
+        }
+
+        await _context.SaveChangesAsync();
+
+        var updatedReactions = await _context.MessageReactions
+            .AsNoTracking()
+            .Include(r => r.User)
+            .Where(r => r.MessageId == messageId)
+            .ToListAsync();
+
+        var summaries = BuildReactionSummaries(updatedReactions, userId);
+
+        await _hubContext.Clients.Groups(perm.MemberIds.Select(ChatHub.GetUserGroupName).ToList())
+            .SendAsync("MessageReactionUpdated", new
+            {
+                conversationId = message.ConversationId,
+                messageId,
+                reactions = summaries.Select(s => new
+                {
+                    emoji = s.Emoji,
+                    count = s.Count,
+                    userIds = s.UserIds,
+                    userNames = s.UserNames
+                })
+            });
+
+        return ApiResponse<List<MessageReactionSummaryDto>>.Ok(summaries);
+    }
+
+    public async Task<ApiResponse<List<MessageSearchHitDto>>> SearchMessagesAsync(Guid conversationId, Guid userId, string query, int limit = 30)
+    {
+        var isMember = await _context.ConversationMembers
+            .AsNoTracking()
+            .AnyAsync(m => m.ConversationId == conversationId && m.UserId == userId && m.LeftAt == null);
+        if (!isMember)
+        {
+            return ApiResponse<List<MessageSearchHitDto>>.Fail("Bạn không phải thành viên của cuộc trò chuyện này.");
+        }
+
+        var normalizedQuery = NormalizeVietnamese(query);
+        if (string.IsNullOrEmpty(normalizedQuery))
+        {
+            return ApiResponse<List<MessageSearchHitDto>>.Ok(new List<MessageSearchHitDto>());
+        }
+
+        int boundedLimit = Math.Clamp(limit, 1, 50);
+
+        var candidates = await _context.Messages
+            .AsNoTracking()
+            .Where(m => m.ConversationId == conversationId
+                     && !m.IsRecalled
+                     && m.MessageType != "System"
+                     && m.Content != null)
+            .OrderByDescending(m => m.CreatedAt)
+            .ThenByDescending(m => m.Id)
+            .Take(2000)
+            .Select(m => new
+            {
+                m.Id,
+                Content = m.Content!,
+                m.MessageType,
+                m.CreatedAt,
+                SenderName = m.Sender != null ? m.Sender.DisplayName : "Hệ thống",
+                SenderAvatar = m.Sender != null ? m.Sender.AvatarUrl : null
+            })
+            .ToListAsync();
+
+        var hits = candidates
+            .Where(m => NormalizeVietnamese(m.Content).Contains(normalizedQuery, StringComparison.Ordinal))
+            .Take(boundedLimit)
+            .Select(m => new MessageSearchHitDto
+            {
+                MessageId = m.Id,
+                SenderName = m.SenderName,
+                SenderAvatar = m.SenderAvatar,
+                Content = m.Content,
+                MessageType = m.MessageType,
+                FormattedTime = m.CreatedAt.ToOffset(VietnamOffset).ToString("dd/MM HH:mm")
+            })
+            .ToList();
+
+        return ApiResponse<List<MessageSearchHitDto>>.Ok(hits);
     }
 }
 

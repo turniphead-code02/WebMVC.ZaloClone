@@ -235,7 +235,8 @@ document.addEventListener("DOMContentLoaded", function () {
                 replyToId: msg.replyToId || null,
                 replyToSenderName: msg.replyToSenderName || null,
                 replyToContent: msg.replyToContent || null,
-                isPinned: !!msg.isPinned
+                isPinned: !!msg.isPinned,
+                reactions: msg.reactions || []
             });
 
             chatStream.appendChild(row);
@@ -313,7 +314,7 @@ document.addEventListener("DOMContentLoaded", function () {
             if (bubble) {
                 bubble.innerHTML = `<em class="opacity-75">Tin nhắn đã được thu hồi</em>`;
             }
-            row.querySelectorAll(".btn-recall-msg, .btn-reply-msg, .btn-pin-msg, .pin-badge").forEach(el => el.remove());
+            row.querySelectorAll(".btn-recall-msg, .btn-reply-msg, .btn-pin-msg, .btn-react-msg, .reaction-picker-popover, .msg-reactions, .pin-badge").forEach(el => el.remove());
         }
 
         document.querySelectorAll(`.reply-quote-box[data-reply-target="${data.messageId}"] > div:last-child`).forEach(el => {
@@ -328,6 +329,22 @@ document.addEventListener("DOMContentLoaded", function () {
 
     connection.on("ReceiveError", function (errorMessage) {
         if (errorMessage) alert(errorMessage);
+    });
+
+    // Nhận sự kiện Thả cảm xúc (Reactions) real-time từ Server
+    connection.on("MessageReactionUpdated", function (data) {
+        if (!data || !data.messageId || (data.conversationId && data.conversationId !== activeConvId)) return;
+        const row = document.querySelector(`.msg-row[data-message-id="${data.messageId}"]`);
+        if (!row) return;
+        const box = row.querySelector(".msg-reactions");
+        if (!box) return;
+        const normalized = (data.reactions || []).map(r => ({
+            emoji: r.emoji,
+            count: r.count,
+            reactedByMe: Array.isArray(r.userIds) && r.userIds.includes(currentUserId),
+            userNames: r.userNames || []
+        }));
+        box.innerHTML = renderReactionsHtml(normalized);
     });
 
     // Nhận sự kiện Ghim / Bỏ ghim tin nhắn real-time từ Server
@@ -547,7 +564,8 @@ document.addEventListener("DOMContentLoaded", function () {
                 replyToId: msg.replyToId || null,
                 replyToSenderName: msg.replyToSenderName || null,
                 replyToContent: msg.replyToContent || null,
-                isPinned: !!msg.isPinned && !isRecalled
+                isPinned: !!msg.isPinned && !isRecalled,
+                reactions: msg.reactions || []
             }));
         });
 
@@ -592,7 +610,8 @@ document.addEventListener("DOMContentLoaded", function () {
                 replyToId: msg.replyToId || null,
                 replyToSenderName: msg.replyToSenderName || null,
                 replyToContent: msg.replyToContent || null,
-                isPinned: !!msg.isPinned && !isRecalled
+                isPinned: !!msg.isPinned && !isRecalled,
+                reactions: msg.reactions || []
             });
 
             chatStream.appendChild(row);
@@ -737,6 +756,21 @@ document.addEventListener("DOMContentLoaded", function () {
 
         bootstrap.Modal.getOrCreateInstance(modal).show();
     }
+    const REACTION_EMOJIS = ["👍", "❤️", "😂", "😮", "😢", "🔥"];
+
+    function renderReactionsHtml(reactions) {
+        if (!Array.isArray(reactions) || reactions.length === 0) return "";
+        return reactions.map(r => {
+            const names = Array.isArray(r.userNames) && r.userNames.length > 0
+                ? r.userNames.join(", ")
+                : "";
+            return `<button type="button" class="reaction-pill ${r.reactedByMe ? "reacted" : ""}" data-emoji="${escapeHtml(r.emoji)}" title="${escapeHtml(names)}">
+                        <span>${escapeHtml(r.emoji)}</span>
+                        <span>${Number(r.count) || 0}</span>
+                    </button>`;
+        }).join("");
+    }
+
     function buildMessageRow(msg) {
         if (msg.messageType === "System" && !msg.isRecalled) {
             const sysRow = document.createElement("div");
@@ -753,10 +787,16 @@ document.addEventListener("DOMContentLoaded", function () {
         if (msg.isRecalled) {
             bubbleContent = `<em class="opacity-75">Tin nhắn đã được thu hồi</em>`;
         } else if (msg.messageType === "Image" && msg.fileUrl) {
+            const inlineUrl = msg.fileUrl.includes("?") ? `${msg.fileUrl}&inline=true` : `${msg.fileUrl}?inline=true`;
+            const safeName = escapeHtml(msg.fileName || "Ảnh");
             bubbleContent = `
-                <a href="${escapeHtml(msg.fileUrl)}" target="_blank">
-                    <img src="${escapeHtml(msg.fileUrl)}" alt="Ảnh" class="img-fluid rounded-3 mb-1" style="max-height: 200px;" />
-                </a>
+                <img src="${escapeHtml(inlineUrl)}"
+                     alt="${safeName}"
+                     class="img-fluid rounded-3 mb-1 chat-image-thumb"
+                     style="max-height: 220px;"
+                     data-lightbox-src="${escapeHtml(inlineUrl)}"
+                     data-lightbox-download="${escapeHtml(msg.fileUrl)}"
+                     data-lightbox-name="${safeName}" />
                 <div class="small opacity-75">${escapeHtml(msg.fileName || "")}</div>`;
         } else if (msg.messageType === "File" && msg.fileUrl) {
             bubbleContent = `
@@ -783,6 +823,10 @@ document.addEventListener("DOMContentLoaded", function () {
             ? `<i class="bi bi-pin-angle-fill text-warning me-1 pin-badge" title="Đang ghim"></i>`
             : "";
 
+        const reactBtnHtml = (!msg.isRecalled && msg.id)
+            ? `<button type="button" class="btn btn-link btn-sm text-muted p-0 ms-2 text-decoration-none btn-react-msg" title="Thả cảm xúc" style="font-size: 12px;"><i class="bi bi-emoji-smile"></i></button>`
+            : "";
+
         const replyBtnHtml = (!msg.isRecalled && msg.id)
             ? `<button type="button" class="btn btn-link btn-sm text-muted p-0 ms-2 text-decoration-none btn-reply-msg" title="Trả lời tin nhắn" style="font-size: 11px;">Trả lời</button>`
             : "";
@@ -795,6 +839,8 @@ document.addEventListener("DOMContentLoaded", function () {
             ? `<button type="button" class="btn btn-link btn-sm text-muted p-0 ms-2 text-decoration-none btn-recall-msg" data-id="${msg.id}" title="Thu hồi tin nhắn" style="font-size: 11px;">Thu hồi</button>`
             : "";
 
+        const reactionsHtml = !msg.isRecalled ? renderReactionsHtml(msg.reactions || []) : "";
+
         const row = document.createElement("div");
         row.className = `msg-row ${msg.isSelf ? "outgoing" : "incoming"}`;
         if (msg.id) row.dataset.messageId = msg.id;
@@ -805,12 +851,14 @@ document.addEventListener("DOMContentLoaded", function () {
 
         row.innerHTML = `
             <div class="msg-avatar" title="${escapeHtml(msg.senderName)}">${avatarHtml}</div>
-            <div class="msg-bubble-wrap">
+            <div class="msg-bubble-wrap" style="position: relative;">
                 ${!msg.isSelf ? `<div class="msg-sender-name">${escapeHtml(msg.senderName)}</div>` : ""}
                 <div class="msg-bubble">${replyQuoteHtml}${bubbleContent}</div>
+                <div class="msg-reactions ${msg.isSelf ? "justify-content-end" : ""}">${reactionsHtml}</div>
                 <div class="msg-time d-flex align-items-center ${msg.isSelf ? "justify-content-end" : ""}">
                     ${pinBadgeHtml}
                     <span>${msg.formattedTime || "Vừa xong"}</span>
+                    ${reactBtnHtml}
                     ${replyBtnHtml}
                     ${pinBtnHtml}
                     ${recallHtml}
@@ -879,12 +927,18 @@ document.addEventListener("DOMContentLoaded", function () {
         }
     }
 
-    // 2. GỬI TIN NHẮN VĂN BẢN (Hỗ trợ kèm ReplyToId, chống gửi trùng IME / double-trigger)
+    // 2. GỬI TIN NHẮN VĂN BẢN (Hỗ trợ kèm ReplyToId + gửi ảnh dán / file kéo-thả)
     let isSendingMessage = false;
     async function sendMessage() {
         if (isSendingMessage || !inputMessage) return;
         const content = inputMessage.value.trim();
-        if (!content || !activeConvId) return;
+        if (!content) {
+            if (typeof pendingUploadFile !== "undefined" && pendingUploadFile) {
+                await uploadPendingFile();
+            }
+            return;
+        }
+        if (!activeConvId) return;
 
         isSendingMessage = true;
         if (btnSend) btnSend.disabled = true;
@@ -944,7 +998,142 @@ document.addEventListener("DOMContentLoaded", function () {
         });
     }
 
-    // 3. GỬI TỆP ĐÍNH KÈM / ẢNH (Kiểm tra giới hạn 10MB Ảnh / 50MB File + hỗ trợ ReplyToId)
+    // 3. GỬI TỆP ĐÍNH KÈM / ẢNH, DÁN ẢNH CTRL+V, KÉO-THẢ & LIGHTBOX
+    const allowedImageExts = [".jpg", ".jpeg", ".png", ".webp", ".gif"];
+    const allowedDocExts = [".pdf", ".docx", ".xlsx", ".pptx", ".zip", ".txt"];
+    const pendingFilePreviewBar = document.getElementById("pendingFilePreviewBar");
+    const pendingFileThumb = document.getElementById("pendingFileThumb");
+    const pendingFileIcon = document.getElementById("pendingFileIcon");
+    const pendingFileName = document.getElementById("pendingFileName");
+    const pendingFileMeta = document.getElementById("pendingFileMeta");
+    const btnSendPendingFile = document.getElementById("btnSendPendingFile");
+    const btnCancelPendingFile = document.getElementById("btnCancelPendingFile");
+    const chatDropOverlay = document.getElementById("chatDropOverlay");
+    const mainChatPanel = document.querySelector(".main-chat-panel");
+
+    let pendingUploadFile = null;
+    let pendingObjectUrl = null;
+    let isUploadingPendingFile = false;
+
+    function validateChatFile(file) {
+        if (!file || !file.name) return { ok: false, message: "Tệp không hợp lệ." };
+        const dotIdx = file.name.lastIndexOf(".");
+        const ext = dotIdx >= 0 ? file.name.substring(dotIdx).toLowerCase() : "";
+        const isImage = allowedImageExts.includes(ext);
+        const isDoc = allowedDocExts.includes(ext);
+        if (!isImage && !isDoc) {
+            return {
+                ok: false,
+                message: "Định dạng không hỗ trợ! Chỉ chấp nhận ảnh (.jpg, .jpeg, .png, .gif, .webp) hoặc file (.pdf, .docx, .xlsx, .pptx, .zip, .txt)."
+            };
+        }
+        const maxBytes = isImage ? 10 * 1024 * 1024 : 50 * 1024 * 1024;
+        if (file.size > maxBytes) {
+            return {
+                ok: false,
+                message: isImage ? "Ảnh vượt quá giới hạn 10 MB!" : "File đính kèm vượt quá giới hạn 50 MB!"
+            };
+        }
+        return { ok: true, isImage };
+    }
+
+    function clearPendingFile() {
+        pendingUploadFile = null;
+        if (pendingObjectUrl) {
+            URL.revokeObjectURL(pendingObjectUrl);
+            pendingObjectUrl = null;
+        }
+        if (pendingFilePreviewBar) pendingFilePreviewBar.classList.add("d-none");
+        if (pendingFileThumb) {
+            pendingFileThumb.src = "";
+            pendingFileThumb.classList.add("d-none");
+        }
+        if (pendingFileIcon) pendingFileIcon.classList.add("d-none");
+    }
+
+    function setPendingFile(file) {
+        const check = validateChatFile(file);
+        if (!check.ok) {
+            alert(check.message);
+            return false;
+        }
+        clearPendingFile();
+        pendingUploadFile = file;
+        if (pendingFileName) pendingFileName.textContent = file.name;
+        if (pendingFileMeta) {
+            const kb = Math.max(1, Math.round(file.size / 1024));
+            pendingFileMeta.textContent = kb >= 1024 ? `${(kb / 1024).toFixed(1)} MB` : `${kb} KB`;
+        }
+        if (check.isImage && pendingFileThumb) {
+            pendingObjectUrl = URL.createObjectURL(file);
+            pendingFileThumb.src = pendingObjectUrl;
+            pendingFileThumb.classList.remove("d-none");
+        } else if (pendingFileIcon) {
+            pendingFileIcon.classList.remove("d-none");
+        }
+        if (pendingFilePreviewBar) pendingFilePreviewBar.classList.remove("d-none");
+        return true;
+    }
+
+    async function uploadChatFile(file) {
+        if (!file || !activeConvId) return false;
+        const check = validateChatFile(file);
+        if (!check.ok) {
+            alert(check.message);
+            return false;
+        }
+
+        const formData = new FormData();
+        formData.append("conversationId", activeConvId);
+        formData.append("file", file);
+        if (replyingTo && replyingTo.id) {
+            formData.append("replyToId", replyingTo.id);
+        }
+
+        clearReplyState();
+
+        try {
+            const res = await fetch("/Chat/UploadFile", {
+                method: "POST",
+                headers: { "RequestVerificationToken": getAntiForgeryToken() },
+                body: formData
+            });
+            const data = await res.json();
+            if (!data.success) {
+                alert(data.message || "Tải lên tệp không thành công!");
+                return false;
+            }
+            return true;
+        } catch (err) {
+            console.error("Lỗi khi upload file:", err);
+            alert("Lỗi khi tải file lên máy chủ.");
+            return false;
+        }
+    }
+
+    async function uploadPendingFile() {
+        if (isUploadingPendingFile || !pendingUploadFile) return;
+        const fileToUpload = pendingUploadFile;
+        isUploadingPendingFile = true;
+        if (btnSendPendingFile) btnSendPendingFile.disabled = true;
+        try {
+            const ok = await uploadChatFile(fileToUpload);
+            if (ok) {
+                clearPendingFile();
+            }
+        } finally {
+            isUploadingPendingFile = false;
+            if (btnSendPendingFile) btnSendPendingFile.disabled = false;
+        }
+    }
+
+    if (btnSendPendingFile) {
+        btnSendPendingFile.addEventListener("click", uploadPendingFile);
+    }
+    if (btnCancelPendingFile) {
+        btnCancelPendingFile.addEventListener("click", clearPendingFile);
+    }
+
     if (btnAttach && fileAttachmentInput) {
         fileAttachmentInput.setAttribute("accept", ".jpg,.jpeg,.png,.webp,.gif,.pdf,.docx,.xlsx,.pptx,.zip,.txt");
         btnAttach.addEventListener("click", () => fileAttachmentInput.click());
@@ -952,50 +1141,247 @@ document.addEventListener("DOMContentLoaded", function () {
         fileAttachmentInput.addEventListener("change", async function () {
             if (!this.files || this.files.length === 0 || !activeConvId) return;
             const file = this.files[0];
+            await uploadChatFile(file);
+            fileAttachmentInput.value = "";
+        });
+    }
 
-            const ext = file.name.substring(file.name.lastIndexOf(".")).toLowerCase();
-            const imageExts = [".jpg", ".jpeg", ".png", ".webp", ".gif"];
-            const fileExts = [".pdf", ".docx", ".xlsx", ".pptx", ".zip", ".txt"];
-            const isImage = imageExts.includes(ext);
-            const isDoc = fileExts.includes(ext);
+    // Dán ảnh chụp màn hình bằng Ctrl+V / Cmd+V
+    document.addEventListener("paste", function (e) {
+        if (!activeConvId || !e.clipboardData || !e.clipboardData.items) return;
+        const target = e.target;
+        const isOtherInput = target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA") && target !== inputMessage;
+        if (isOtherInput) return;
 
-            if (!isImage && !isDoc) {
-                alert("Định dạng không hỗ trợ! Chỉ chấp nhận ảnh (.jpg, .jpeg, .png, .gif, .webp) hoặc file (.pdf, .docx, .xlsx, .pptx, .zip, .txt).");
-                this.value = "";
-                return;
+        for (const item of e.clipboardData.items) {
+            if (item.kind === "file" && item.type.startsWith("image/")) {
+                const rawFile = item.getAsFile();
+                if (!rawFile) continue;
+                e.preventDefault();
+                const ext = item.type === "image/jpeg" ? ".jpg" : item.type === "image/webp" ? ".webp" : item.type === "image/gif" ? ".gif" : ".png";
+                const now = new Date();
+                const stamp = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, "0")}${String(now.getDate()).padStart(2, "0")}-${String(now.getHours()).padStart(2, "0")}${String(now.getMinutes()).padStart(2, "0")}${String(now.getSeconds()).padStart(2, "0")}`;
+                const namedFile = new File([rawFile], `anh-dan-${stamp}${ext}`, { type: item.type });
+                setPendingFile(namedFile);
+                if (inputMessage) inputMessage.focus();
+                break;
             }
+        }
+    });
 
-            const maxBytes = isImage ? 10 * 1024 * 1024 : 50 * 1024 * 1024;
-            if (file.size > maxBytes) {
-                alert(isImage ? "Ảnh vượt quá giới hạn 10 MB!" : "File đính kèm vượt quá giới hạn 50 MB!");
-                this.value = "";
-                return;
+    // Kéo-thả ảnh / tệp trực tiếp vào khung chat
+    if (mainChatPanel && chatDropOverlay) {
+        let dragCounter = 0;
+        mainChatPanel.addEventListener("dragenter", function (e) {
+            if (!activeConvId || !e.dataTransfer || !Array.from(e.dataTransfer.types || []).includes("Files")) return;
+            e.preventDefault();
+            dragCounter++;
+            chatDropOverlay.classList.remove("d-none");
+        });
+        mainChatPanel.addEventListener("dragover", function (e) {
+            if (!activeConvId || !e.dataTransfer || !Array.from(e.dataTransfer.types || []).includes("Files")) return;
+            e.preventDefault();
+        });
+        mainChatPanel.addEventListener("dragleave", function () {
+            if (dragCounter > 0) dragCounter--;
+            if (dragCounter === 0) {
+                chatDropOverlay.classList.add("d-none");
             }
+        });
+        mainChatPanel.addEventListener("drop", function (e) {
+            dragCounter = 0;
+            chatDropOverlay.classList.add("d-none");
+            if (!activeConvId || !e.dataTransfer || !e.dataTransfer.files || e.dataTransfer.files.length === 0) return;
+            e.preventDefault();
+            setPendingFile(e.dataTransfer.files[0]);
+        });
+    }
 
-            const formData = new FormData();
-            formData.append("conversationId", activeConvId);
-            formData.append("file", file);
-            if (replyingTo && replyingTo.id) {
-                formData.append("replyToId", replyingTo.id);
-            }
-
-            clearReplyState();
-
-            try {
-                const res = await fetch("/Chat/UploadFile", {
-                    method: "POST",
-                    headers: { "RequestVerificationToken": getAntiForgeryToken() },
-                    body: formData
-                });
-                const data = await res.json();
-                if (!data.success) {
-                    alert(data.message || "Tải lên tệp không thành công!");
+    // Lightbox xem ảnh ngay trong khung chat
+    if (chatStream) {
+        chatStream.addEventListener("click", function (e) {
+            const img = e.target.closest(".chat-image-thumb");
+            if (img) {
+                const modalEl = document.getElementById("chatImageLightboxModal");
+                const imgEl = document.getElementById("lightboxImageEl");
+                const titleEl = document.getElementById("lightboxImageTitle");
+                const dlEl = document.getElementById("lightboxDownloadBtn");
+                if (modalEl && imgEl) {
+                    imgEl.src = img.dataset.lightboxSrc || img.src;
+                    if (titleEl) titleEl.textContent = img.dataset.lightboxName || "Xem ảnh";
+                    if (dlEl) dlEl.href = img.dataset.lightboxDownload || img.src;
+                    bootstrap.Modal.getOrCreateInstance(modalEl).show();
                 }
-            } catch (err) {
-                console.error("Lỗi khi upload file:", err);
-                alert("Lỗi khi tải file lên máy chủ.");
-            } finally {
-                fileAttachmentInput.value = "";
+                return;
+            }
+
+            const reactBtn = e.target.closest(".btn-react-msg");
+            if (reactBtn) {
+                e.stopPropagation();
+                const row = reactBtn.closest(".msg-row[data-message-id]");
+                if (row) toggleReactionPicker(row);
+                return;
+            }
+
+            const pickBtn = e.target.closest(".reaction-pick-btn");
+            if (pickBtn) {
+                e.stopPropagation();
+                const row = pickBtn.closest(".msg-row[data-message-id]");
+                const emoji = pickBtn.dataset.emoji;
+                closeAllReactionPickers();
+                if (row && emoji) toggleMessageReaction(row.dataset.messageId, emoji);
+                return;
+            }
+
+            const pill = e.target.closest(".reaction-pill");
+            if (pill) {
+                const row = pill.closest(".msg-row[data-message-id]");
+                const emoji = pill.dataset.emoji;
+                if (row && emoji) toggleMessageReaction(row.dataset.messageId, emoji);
+            }
+        });
+    }
+
+    document.addEventListener("click", function (e) {
+        if (!e.target.closest(".reaction-picker-popover") && !e.target.closest(".btn-react-msg")) {
+            closeAllReactionPickers();
+        }
+    });
+
+    function closeAllReactionPickers() {
+        document.querySelectorAll(".reaction-picker-popover").forEach(el => el.remove());
+    }
+
+    function toggleReactionPicker(row) {
+        const wrap = row.querySelector(".msg-bubble-wrap");
+        if (!wrap) return;
+        const existing = wrap.querySelector(".reaction-picker-popover");
+        closeAllReactionPickers();
+        if (existing) return;
+
+        const popover = document.createElement("div");
+        popover.className = "reaction-picker-popover";
+        popover.innerHTML = REACTION_EMOJIS.map(em =>
+            `<button type="button" class="reaction-pick-btn" data-emoji="${em}" title="${em}">${em}</button>`
+        ).join("");
+        wrap.appendChild(popover);
+    }
+
+    async function toggleMessageReaction(messageId, emoji) {
+        if (!messageId || !emoji) return;
+        try {
+            const res = await fetch("/Chat/ToggleReaction", {
+                method: "POST",
+                headers: { "Content-Type": "application/json", "RequestVerificationToken": getAntiForgeryToken() },
+                body: JSON.stringify({ messageId, emoji })
+            });
+            const data = await res.json().catch(() => null);
+            if (!res.ok || !data || !data.success) {
+                if (data && data.message) alert(data.message);
+                return;
+            }
+            const row = document.querySelector(`.msg-row[data-message-id="${messageId}"]`);
+            const box = row ? row.querySelector(".msg-reactions") : null;
+            if (box) {
+                box.innerHTML = renderReactionsHtml(data.data || []);
+            }
+        } catch (err) {
+            console.error("Lỗi thả cảm xúc:", err);
+        }
+    }
+
+    // Tìm kiếm tin nhắn bên trong hội thoại
+    const btnOpenConvSearch = document.getElementById("btnOpenConvSearch");
+    const convSearchPanel = document.getElementById("convSearchPanel");
+    const convSearchInput = document.getElementById("convSearchInput");
+    const convSearchCount = document.getElementById("convSearchCount");
+    const convSearchResults = document.getElementById("convSearchResults");
+    const btnCloseConvSearch = document.getElementById("btnCloseConvSearch");
+    let convSearchTimer = null;
+
+    function closeConvSearch() {
+        if (convSearchPanel) convSearchPanel.classList.add("d-none");
+        if (convSearchInput) convSearchInput.value = "";
+        if (convSearchCount) convSearchCount.textContent = "";
+        if (convSearchResults) {
+            convSearchResults.innerHTML = "";
+            convSearchResults.classList.add("d-none");
+        }
+    }
+
+    if (btnOpenConvSearch && convSearchPanel) {
+        btnOpenConvSearch.addEventListener("click", function () {
+            const willOpen = convSearchPanel.classList.contains("d-none");
+            if (willOpen) {
+                convSearchPanel.classList.remove("d-none");
+                if (convSearchInput) convSearchInput.focus();
+            } else {
+                closeConvSearch();
+            }
+        });
+    }
+
+    if (btnCloseConvSearch) {
+        btnCloseConvSearch.addEventListener("click", closeConvSearch);
+    }
+
+    if (convSearchInput) {
+        convSearchInput.addEventListener("keydown", function (e) {
+            if (e.key === "Escape") closeConvSearch();
+        });
+        convSearchInput.addEventListener("input", function () {
+            clearTimeout(convSearchTimer);
+            const q = this.value.trim();
+            if (!q) {
+                if (convSearchCount) convSearchCount.textContent = "";
+                if (convSearchResults) {
+                    convSearchResults.innerHTML = "";
+                    convSearchResults.classList.add("d-none");
+                }
+                return;
+            }
+            convSearchTimer = setTimeout(async () => {
+                if (!activeConvId) return;
+                const searchingConvId = activeConvId;
+                try {
+                    const res = await fetch(`/Chat/SearchMessages?conversationId=${encodeURIComponent(searchingConvId)}&q=${encodeURIComponent(q)}`);
+                    const json = await res.json();
+                    if (searchingConvId !== activeConvId) return;
+                    if (!json.success) return;
+
+                    const hits = json.data || [];
+                    if (convSearchCount) convSearchCount.textContent = `${hits.length} kết quả`;
+                    if (!convSearchResults) return;
+                    convSearchResults.classList.remove("d-none");
+
+                    if (hits.length === 0) {
+                        convSearchResults.innerHTML = `<div class="text-center text-muted small py-3">Không tìm thấy tin nhắn khớp với "${escapeHtml(q)}".</div>`;
+                        return;
+                    }
+
+                    convSearchResults.innerHTML = hits.map(h => `
+                        <div class="conv-search-hit" data-hit-id="${escapeHtml(h.messageId)}">
+                            <div class="min-width-0">
+                                <div class="fw-semibold small text-primary">${escapeHtml(h.senderName)}</div>
+                                <div class="small text-dark text-truncate" style="max-width: 440px;">${escapeHtml(h.content)}</div>
+                            </div>
+                            <span class="text-muted text-nowrap" style="font-size: 11px;">${escapeHtml(h.formattedTime)}</span>
+                        </div>
+                    `).join("");
+                } catch (err) {
+                    console.error("Lỗi tìm kiếm tin nhắn:", err);
+                }
+            }, 250);
+        });
+    }
+
+    if (convSearchResults) {
+        convSearchResults.addEventListener("click", async function (e) {
+            const hit = e.target.closest(".conv-search-hit");
+            if (!hit) return;
+            const msgId = hit.dataset.hitId;
+            if (msgId) {
+                await scrollToMessage(msgId);
             }
         });
     }
@@ -1102,6 +1488,8 @@ document.addEventListener("DOMContentLoaded", function () {
         }
 
         // Gọi API /Chat/Messages để lấy đầy đủ trạng thái Reply, Pin, Recall, Ảnh/File
+        closeConvSearch();
+        clearPendingFile();
         syncCurrentConversationMessages(activeConvId);
 
         const btnOpenAddMembers = document.getElementById("btnOpenAddMembers");

@@ -18,6 +18,7 @@ public class AppDbContext : DbContext
     public DbSet<ConversationMember> ConversationMembers => Set<ConversationMember>();
     public DbSet<Message> Messages => Set<Message>();
     public DbSet<MessageAttachment> MessageAttachments => Set<MessageAttachment>();
+    public DbSet<MessageReaction> MessageReactions => Set<MessageReaction>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -268,6 +269,31 @@ public class AppDbContext : DbContext
             entity.HasOne(e => e.Message)
                   .WithMany(m => m.Attachments)
                   .HasForeignKey(e => e.MessageId)
+                  .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        // 10. MESSAGE REACTIONS
+        modelBuilder.Entity<MessageReaction>(entity =>
+        {
+            entity.ToTable("message_reactions");
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Emoji).HasMaxLength(16).IsRequired();
+
+            entity.HasIndex(e => new { e.MessageId, e.UserId, e.Emoji })
+                  .IsUnique()
+                  .HasDatabaseName("uq_message_reaction_user_emoji");
+
+            entity.HasIndex(e => e.MessageId)
+                  .HasDatabaseName("idx_message_reactions_message_id");
+
+            entity.HasOne(e => e.Message)
+                  .WithMany(m => m.Reactions)
+                  .HasForeignKey(e => e.MessageId)
+                  .OnDelete(DeleteBehavior.Cascade);
+
+            entity.HasOne(e => e.User)
+                  .WithMany()
+                  .HasForeignKey(e => e.UserId)
                   .OnDelete(DeleteBehavior.Cascade);
         });
     }

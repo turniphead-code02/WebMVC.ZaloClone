@@ -22,5 +22,6 @@ public class Message
     public ICollection<Message> Replies { get; set; } = new List<Message>();
     public User? PinnedBy { get; set; }
     public ICollection<MessageAttachment> Attachments { get; set; } = new List<MessageAttachment>();
+    public ICollection<MessageReaction> Reactions { get; set; } = new List<MessageReaction>();
 }
 

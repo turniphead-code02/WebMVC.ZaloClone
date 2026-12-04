@@ -29,7 +29,7 @@ public class ChatController : Controller
     /// Phục vụ file đính kèm có kiểm tra quyền thành viên & trạng thái thu hồi (CHAT-14, CHAT-17).
     /// </summary>
     [HttpGet("Chat/File/{attachmentId:guid}")]
-    public async Task<IActionResult> DownloadFile(Guid attachmentId)
+    public async Task<IActionResult> DownloadFile(Guid attachmentId, bool inline = false)
     {
         var userId = User.GetUserId();
         var attachment = await _db.MessageAttachments
@@ -64,7 +64,16 @@ public class ChatController : Controller
                           System.Net.Http.Headers.MediaTypeHeaderValue.TryParse(attachment.FileType, out _)
             ? attachment.FileType
             : "application/octet-stream";
-        return PhysicalFile(physicalPath, contentType, attachment.FileName, enableRangeProcessing: true);
+
+        var isSafeInlineImage = inline && (
+            contentType.Equals("image/jpeg", StringComparison.OrdinalIgnoreCase) ||
+            contentType.Equals("image/png", StringComparison.OrdinalIgnoreCase) ||
+            contentType.Equals("image/gif", StringComparison.OrdinalIgnoreCase) ||
+            contentType.Equals("image/webp", StringComparison.OrdinalIgnoreCase));
+
+        return isSafeInlineImage
+            ? PhysicalFile(physicalPath, contentType, enableRangeProcessing: true)
+            : PhysicalFile(physicalPath, contentType, attachment.FileName, enableRangeProcessing: true);
     }
 
     [HttpGet]
@@ -173,6 +182,41 @@ public class ChatController : Controller
         }
         return Json(result);
     }
+
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> ToggleReaction([FromBody] ToggleReactionDto dto)
+    {
+        var userId = User.GetUserId();
+        if (dto == null || dto.MessageId == Guid.Empty || string.IsNullOrWhiteSpace(dto.Emoji))
+        {
+            return BadRequest(ApiResponse.Fail("Dữ liệu biểu tượng cảm xúc không hợp lệ."));
+        }
+
+        var result = await _chatService.ToggleReactionAsync(dto.MessageId, userId, dto.Emoji);
+        if (!result.Success)
+        {
+            return BadRequest(result);
+        }
+        return Json(result);
+    }
+
+    [HttpGet]
+    public async Task<IActionResult> SearchMessages(Guid conversationId, string? q = null)
+    {
+        if (conversationId == Guid.Empty)
+        {
+            return BadRequest(ApiResponse.Fail("Cuộc trò chuyện không hợp lệ."));
+        }
+
+        var userId = User.GetUserId();
+        var result = await _chatService.SearchMessagesAsync(conversationId, userId, q ?? string.Empty);
+        if (!result.Success)
+        {
+            return BadRequest(result);
+        }
+        return Json(result);
+    }
 }
 
 public class SendMessageDto
@@ -190,4 +234,10 @@ public class RecallMessageDto
 public class PinMessageDto
 {
     public Guid MessageId { get; set; }
+}
+
+public class ToggleReactionDto
+{
+    public Guid MessageId { get; set; }
+    public string Emoji { get; set; } = string.Empty;
 }

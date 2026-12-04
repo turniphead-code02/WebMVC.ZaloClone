@@ -202,4 +202,100 @@ public class ChatTests(ZaloAppFactory factory)
         Assert.Equal("Tin 15", secondContents[^1]);
         Assert.False(secondPage.GetProperty("hasMore").GetBoolean());
     }
+
+    [Fact(DisplayName = "CHAT-30 Thả cảm xúc bật/tắt đúng và từ chối emoji lạ, tin thu hồi hoặc người ngoài")]
+    public async Task ToggleReaction_AddsTogglesAndRejectsInvalidOrNonMember()
+    {
+        var conversationId = await CreateConversationAsync(User1Id, User2Id, messageCount: 2);
+        Guid msgId = Guid.Empty;
+        Guid recalledId = Guid.Empty;
+        await factory.WithDbAsync(async db =>
+        {
+            var list = db.Messages.Where(m => m.ConversationId == conversationId).OrderBy(m => m.CreatedAt).ToList();
+            msgId = list[0].Id;
+            list[1].IsRecalled = true;
+            list[1].RecalledAt = DateTimeOffset.UtcNow;
+            recalledId = list[1].Id;
+            await db.SaveChangesAsync();
+        });
+
+        var client1 = await LoginAsync(factory, "user1@zalo.local");
+        var outsider = await LoginAsync(factory, "user3@zalo.local");
+
+        var addResp = await PostJsonWithTokenAsync(client1, "/Chat/ToggleReaction", new { messageId = msgId, emoji = "👍" });
+        var addJson = JsonDocument.Parse(await addResp.Content.ReadAsStringAsync()).RootElement;
+        Assert.True(addResp.IsSuccessStatusCode);
+        Assert.Single(addJson.GetProperty("data").EnumerateArray());
+        Assert.Equal(1, addJson.GetProperty("data")[0].GetProperty("count").GetInt32());
+
+        var removeResp = await PostJsonWithTokenAsync(client1, "/Chat/ToggleReaction", new { messageId = msgId, emoji = "👍" });
+        var removeJson = JsonDocument.Parse(await removeResp.Content.ReadAsStringAsync()).RootElement;
+        Assert.Empty(removeJson.GetProperty("data").EnumerateArray());
+
+        var invalidEmoji = await PostJsonWithTokenAsync(client1, "/Chat/ToggleReaction", new { messageId = msgId, emoji = "🤖" });
+        var onRecalled = await PostJsonWithTokenAsync(client1, "/Chat/ToggleReaction", new { messageId = recalledId, emoji = "👍" });
+        var byOutsider = await PostJsonWithTokenAsync(outsider, "/Chat/ToggleReaction", new { messageId = msgId, emoji = "👍" });
+
+        Assert.Equal(HttpStatusCode.BadRequest, invalidEmoji.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, onRecalled.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, byOutsider.StatusCode);
+    }
+
+    [Fact(DisplayName = "CHAT-31 Tìm kiếm tin nhắn trong hội thoại hỗ trợ tiếng Việt không dấu và chặn người ngoài")]
+    public async Task SearchMessages_SupportsVietnameseWithoutDiacriticsAndBlocksOutsider()
+    {
+        var conversationId = await CreateConversationAsync(User1Id, User2Id, messageCount: 0);
+        await factory.WithDbAsync(async db =>
+        {
+            var now = DateTimeOffset.UtcNow;
+            db.Messages.AddRange(
+                new Message { Id = Guid.NewGuid(), ConversationId = conversationId, SenderId = User1Id, Content = "Nhớ nộp báo cáo đồ án trước 20h nhé", CreatedAt = now.AddMinutes(-2) },
+                new Message { Id = Guid.NewGuid(), ConversationId = conversationId, SenderId = User2Id, Content = "Tin đã thu hồi báo cáo", IsRecalled = true, RecalledAt = now, CreatedAt = now.AddMinutes(-1) });
+            await db.SaveChangesAsync();
+        });
+
+        var client1 = await LoginAsync(factory, "user1@zalo.local");
+        var outsider = await LoginAsync(factory, "user3@zalo.local");
+
+        var searchJson = await client1.GetFromJsonAsync<JsonElement>($"/Chat/SearchMessages?conversationId={conversationId}&q=bao%20cao");
+        var hits = searchJson.GetProperty("data").EnumerateArray().ToList();
+
+        Assert.Single(hits);
+        Assert.Contains("nộp báo cáo", hits[0].GetProperty("content").GetString());
+
+        var outsiderResp = await outsider.GetAsync($"/Chat/SearchMessages?conversationId={conversationId}&q=bao%20cao");
+        Assert.Equal(HttpStatusCode.BadRequest, outsiderResp.StatusCode);
+    }
+
+    [Fact(DisplayName = "CHAT-32 Xem ảnh inline Lightbox trả inline và chặn người ngoài hội thoại")]
+    public async Task DownloadFile_InlineImagePreview_ReturnsInlineAndBlocksOutsider()
+    {
+        var conversationId = await CreateConversationAsync(User1Id, User2Id, messageCount: 0);
+        var client1 = await LoginAsync(factory, "user1@zalo.local");
+        var outsider = await LoginAsync(factory, "user3@zalo.local");
+
+        var token = await GetAntiForgeryTokenAsync(client1, $"/?conversationId={conversationId}");
+        var pngBytes = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a8b8AAAAASUVORK5CYII=");
+        using var form = new MultipartFormDataContent();
+        form.Add(new StringContent(conversationId.ToString()), "conversationId");
+        var fileContent = new ByteArrayContent(pngBytes);
+        fileContent.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("image/png");
+        form.Add(fileContent, "file", "anh-test.png");
+
+        using var uploadReq = new HttpRequestMessage(HttpMethod.Post, "/Chat/UploadFile") { Content = form };
+        uploadReq.Headers.Add("RequestVerificationToken", token);
+        var uploadResp = await client1.SendAsync(uploadReq);
+        Assert.True(uploadResp.IsSuccessStatusCode);
+
+        var attJson = await client1.GetFromJsonAsync<JsonElement>($"/Chat/Attachments?conversationId={conversationId}");
+        var attachmentId = attJson.GetProperty("data")[0].GetProperty("id").GetGuid();
+
+        var inlineResp = await client1.GetAsync($"/Chat/File/{attachmentId}?inline=true");
+        var outsiderResp = await outsider.GetAsync($"/Chat/File/{attachmentId}?inline=true");
+
+        Assert.Equal(HttpStatusCode.OK, inlineResp.StatusCode);
+        Assert.NotEqual("attachment", inlineResp.Content.Headers.ContentDisposition?.DispositionType);
+        Assert.Equal(HttpStatusCode.Redirect, outsiderResp.StatusCode);
+        Assert.Contains("/Account/AccessDenied", outsiderResp.Headers.Location?.OriginalString);
+    }
 }
