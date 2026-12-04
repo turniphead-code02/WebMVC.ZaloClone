@@ -43,6 +43,18 @@ public static partial class TestHelpers
         return client;
     }
 
+    /// <summary>Gửi POST JSON kèm antiforgery token (header RequestVerificationToken) như chat.js làm.</summary>
+    public static async Task<HttpResponseMessage> PostJsonWithTokenAsync(HttpClient client, string url, object body)
+    {
+        var token = await GetAntiForgeryTokenAsync(client, "/");
+        using var request = new HttpRequestMessage(HttpMethod.Post, url)
+        {
+            Content = System.Net.Http.Json.JsonContent.Create(body)
+        };
+        request.Headers.Add("RequestVerificationToken", token);
+        return await client.SendAsync(request);
+    }
+
     public static bool IsRedirectToLogin(HttpResponseMessage response) =>
         response.StatusCode == System.Net.HttpStatusCode.Redirect &&
         response.Headers.Location?.OriginalString.Contains("/Account/Login", StringComparison.OrdinalIgnoreCase) == true;

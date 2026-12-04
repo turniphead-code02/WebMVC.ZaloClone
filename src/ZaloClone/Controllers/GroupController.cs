@@ -10,6 +10,7 @@ using ZaloClone.Services.Group;
 namespace ZaloClone.Controllers;
 
 [Authorize]
+[AutoValidateAntiforgeryToken] // Issue #26: mọi POST của nhóm phải kèm antiforgery token
 public class GroupController : Controller
 {
     private readonly IGroupService _groupService;

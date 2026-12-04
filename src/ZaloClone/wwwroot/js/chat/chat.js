@@ -1217,6 +1217,7 @@ document.addEventListener("DOMContentLoaded", function () {
             try {
                 const res = await fetch("/Group/Create", {
                     method: "POST",
+                    headers: { "RequestVerificationToken": getAntiForgeryToken() },
                     body: formData
                 });
                 const data = await res.json();
@@ -1279,7 +1280,7 @@ document.addEventListener("DOMContentLoaded", function () {
             try {
                 const res = await fetch("/Group/AddMembers", {
                     method: "POST",
-                    headers: { "Content-Type": "application/json" },
+                    headers: { "Content-Type": "application/json", "RequestVerificationToken": getAntiForgeryToken() },
                     body: JSON.stringify({ groupId: activeConvId, memberIds })
                 });
                 const data = await res.json();
@@ -1304,7 +1305,7 @@ document.addEventListener("DOMContentLoaded", function () {
             try {
                 const res = await fetch("/Group/RemoveMember", {
                     method: "POST",
-                    headers: { "Content-Type": "application/json" },
+                    headers: { "Content-Type": "application/json", "RequestVerificationToken": getAntiForgeryToken() },
                     body: JSON.stringify({ groupId: activeConvId, memberId })
                 });
                 const data = await res.json();
@@ -1382,7 +1383,7 @@ document.addEventListener("DOMContentLoaded", function () {
             try {
                 const res = await fetch("/Group/Leave", {
                     method: "POST",
-                    headers: { "Content-Type": "application/json" },
+                    headers: { "Content-Type": "application/json", "RequestVerificationToken": getAntiForgeryToken() },
                     body: JSON.stringify({
                         groupId: activeConvId,
                         newAdminUserId: chosenNewAdminId
