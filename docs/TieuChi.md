@@ -44,10 +44,19 @@ Issue còn mở: **#13** (Huy), **#14** (Sang), **#15** (Khôi).
 2. **#13** (Huy): đăng ký `ForcePasswordChangeFilter` trong `Program.cs` (nhờ Lead/Cặp 5 vì là file dùng chung), hiện câu báo lý do, chặn lách qua OTP.
 3. **#15** (Khôi): thêm "Đang tải…", kiểm tra hội thoại sau khi tải xong, tự tải thêm khi chưa có thanh cuộn.
 
-## Lỗi khác phát hiện thêm (chưa có Issue)
+## Lỗi khác phát hiện thêm
 
-- Hầu hết API POST của nhóm và chat chưa có chống CSRF (chỉ Giải tán nhóm có).
-- `csproj` dùng `Microsoft.EntityFrameworkCore.Tools` **11.0.0** trong khi EF Core là **10.0.14**; nên ghim về 10.0.14.
+| Issue | Lỗi | Phụ trách |
+|---|---|---|
+| #26 | API POST của nhóm chưa chống CSRF | Hải |
+| #27 | API POST của chat chưa chống CSRF | Sang |
+| #28 | Không đăng ký được khi chưa cấu hình SMTP | Tùng |
+| #29 | Người bị xóa khỏi nhóm không được báo, vẫn nhận sự kiện | Hải |
+| #30 | Thành viên mới không nhận ghim/thu hồi tới khi F5 | Hải |
+| #31 | Trưởng nhóm mới phải F5 mới thấy nút | Đ.Long |
+| #32 | Banner ghim mất khi tin ghim nằm ngoài các tin đã tải | Sang |
+| #33 | `GetConversationData` mất `[HttpGet]` | Khôi |
+| #34 | EF Core Tools 11.0.0 lệch EF Core 10.0.14 | Đ.Long |
 
 ## Kiểm tra tự động
 
