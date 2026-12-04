@@ -100,6 +100,7 @@ builder.Services.AddAuthorization();
 // 3. Đăng ký Services dùng chung
 builder.Services.AddScoped<IPasswordHasher<User>, PasswordHasher<User>>();
 builder.Services.AddScoped<IFileStorageService, LocalFileStorageService>();
+builder.Services.AddHttpClient("EmailHttp");
 builder.Services.AddScoped<IEmailSender, SmtpEmailSender>();
 
 // Cặp 1: Dịch vụ tài khoản & trang cá nhân
