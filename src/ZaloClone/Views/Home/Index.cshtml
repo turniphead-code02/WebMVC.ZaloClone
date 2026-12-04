@@ -38,6 +38,9 @@
 	string activeHeaderTitle = activeConv == null
 		? ""
 		: (activePartner != null ? GetAlias(activePartner.UserId, activePartner.DisplayName) : activeConv.Title);
+	string activeHeaderProfileUrl = activeConv != null && !activeConv.IsGroup && activeConv.OtherUserId.HasValue
+		? $"/Profile?id={activeConv.OtherUserId}"
+		: "";
 }
 
 <!DOCTYPE html>
@@ -187,7 +190,10 @@
 				<!-- Header -->
 				<header class="chat-header">
 					<div class="user-meta">
-						<div class="avatar-chat" id="chatHeaderAvatar">
+						<div class="avatar-chat @(!string.IsNullOrEmpty(activeHeaderProfileUrl) ? "profile-avatar-clickable" : "")"
+							 id="chatHeaderAvatar"
+							 data-profile-url="@activeHeaderProfileUrl"
+							 title="@(!string.IsNullOrEmpty(activeHeaderProfileUrl) ? $"Xem trang cá nhân {activeHeaderTitle}" : activeHeaderTitle)">
 							@if (!string.IsNullOrWhiteSpace(activeConv.AvatarUrl))
 							{
 								<img src="@activeConv.AvatarUrl" alt="@activeConv.Title" class="avatar-img" />
@@ -251,21 +257,45 @@
 						@foreach (var msg in activeConv.Messages)
 						{
 							var msgInitial = !string.IsNullOrEmpty(msg.SenderName) ? msg.SenderName.Substring(0, 1) : "U";
+							var senderProfileUrl = msg.SenderId != Guid.Empty ? $"/Profile?id={msg.SenderId}" : "";
 							<div class="msg-row @(msg.IsSelf ? "outgoing" : "incoming")">
-								<div class="msg-avatar" title="@msg.SenderName">
-									@if (!string.IsNullOrWhiteSpace(msg.SenderAvatar))
-									{
-										<img src="@msg.SenderAvatar" alt="@msg.SenderName" class="avatar-img" />
-									}
-									else
-									{
-										@msgInitial
-									}
-								</div>
+								@if (!string.IsNullOrEmpty(senderProfileUrl))
+								{
+									<a href="@senderProfileUrl" class="msg-avatar profile-link-avatar" title="Xem trang cá nhân @msg.SenderName">
+										@if (!string.IsNullOrWhiteSpace(msg.SenderAvatar))
+										{
+											<img src="@msg.SenderAvatar" alt="@msg.SenderName" class="avatar-img" />
+										}
+										else
+										{
+											@msgInitial
+										}
+									</a>
+								}
+								else
+								{
+									<div class="msg-avatar" title="@msg.SenderName">
+										@if (!string.IsNullOrWhiteSpace(msg.SenderAvatar))
+										{
+											<img src="@msg.SenderAvatar" alt="@msg.SenderName" class="avatar-img" />
+										}
+										else
+										{
+											@msgInitial
+										}
+									</div>
+								}
 								<div class="msg-bubble-wrap">
 									@if (!msg.IsSelf)
 									{
-										<div class="msg-sender-name">@msg.SenderName</div>
+										if (!string.IsNullOrEmpty(senderProfileUrl))
+										{
+											<a href="@senderProfileUrl" class="msg-sender-name profile-link-name" title="Xem trang cá nhân @msg.SenderName">@msg.SenderName</a>
+										}
+										else
+										{
+											<div class="msg-sender-name">@msg.SenderName</div>
+										}
 									}
 									<div class="msg-bubble">@msg.Content</div>
 									<div class="msg-time">@msg.FormattedTime</div>
@@ -352,7 +382,7 @@
 						{
 							var mInitial = !string.IsNullOrEmpty(m.DisplayName) ? m.DisplayName.Substring(0, 1) : "U";
 							<div class="member-item justify-content-between">
-								<div class="d-flex align-items-center gap-2 min-width-0">
+								<a href="/Profile?id=@m.UserId" class="d-flex align-items-center gap-2 min-width-0 flex-grow-1 text-decoration-none member-profile-link" title="Xem trang cá nhân @m.DisplayName">
 									<div class="member-avatar flex-shrink-0">
 										@if (!string.IsNullOrWhiteSpace(m.AvatarUrl))
 										{
@@ -367,7 +397,7 @@
 										<h6 class="text-truncate">@m.DisplayName</h6>
 										<p class="text-truncate">@(m.Role == "Admin" ? "Trưởng nhóm" : m.Bio)</p>
 									</div>
-								</div>
+								</a>
 								@if (activeConv.IsGroup && activeConv.IsCurrentUserAdmin && m.UserId != Model.CurrentUser.Id)
 								{
 									<button type="button" class="btn btn-link btn-sm text-danger p-0 btn-kick-member" data-user-id="@m.UserId" title="Xóa khỏi nhóm">

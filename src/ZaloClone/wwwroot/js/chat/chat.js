@@ -19,6 +19,19 @@ document.addEventListener("DOMContentLoaded", function () {
         chatStream.scrollTop = chatStream.scrollHeight;
     }
 
+    function buildProfileUrl(userId) {
+        if (!userId || userId === "00000000-0000-0000-0000-000000000000") return "";
+        return `/Profile?id=${encodeURIComponent(userId)}`;
+    }
+
+    const initialHeaderAvatar = document.getElementById("chatHeaderAvatar");
+    if (initialHeaderAvatar) {
+        initialHeaderAvatar.addEventListener("click", () => {
+            const url = initialHeaderAvatar.dataset.profileUrl;
+            if (url) window.location.href = url;
+        });
+    }
+
     // 0. KHỞI TẠO GIAO DIỆN EMOJI, THANH GHIM & KHUNG TRẢ LỜI
     initEmojiPicker();
     const pinnedBanner = initPinnedBanner();
@@ -223,6 +236,7 @@ document.addEventListener("DOMContentLoaded", function () {
             const isSelf = !isSystemMessage && msg.senderId === currentUserId;
             const row = buildMessageRow({
                 id: msg.id,
+                senderId: msg.senderId || "",
                 senderName: msg.senderName,
                 senderAvatar: msg.senderAvatar,
                 content: msg.content,
@@ -552,6 +566,7 @@ document.addEventListener("DOMContentLoaded", function () {
 
             fragment.appendChild(buildMessageRow({
                 id: msg.id,
+                senderId: msg.senderId || "",
                 senderName: msg.senderName,
                 senderAvatar: msg.senderAvatar,
                 content: msg.content,
@@ -598,6 +613,7 @@ document.addEventListener("DOMContentLoaded", function () {
 
             const row = buildMessageRow({
                 id: msg.id,
+                senderId: msg.senderId || "",
                 senderName: msg.senderName,
                 senderAvatar: msg.senderAvatar,
                 content: msg.content,
@@ -739,8 +755,8 @@ document.addEventListener("DOMContentLoaded", function () {
                     ? new Date(m.lastReadAt).toLocaleString("vi-VN")
                     : "";
 
-                return `
-                <div class="d-flex align-items-center gap-3 py-3 border-bottom">
+                const profileUrl = buildProfileUrl(m.userId);
+                const innerHtml = `
                     <div class="member-avatar flex-shrink-0">
                         ${avatar}
                     </div>
@@ -749,7 +765,15 @@ document.addEventListener("DOMContentLoaded", function () {
                         <div class="text-muted small">
                             Đọc gần nhất: ${time}
                         </div>
-                    </div>
+                    </div>`;
+
+                const wrappedMember = profileUrl
+                    ? `<a href="${profileUrl}" class="d-flex align-items-center gap-3 flex-grow-1 text-decoration-none text-reset member-profile-link" title="Xem trang cá nhân ${escapeHtml(name)}">${innerHtml}</a>`
+                    : `<div class="d-flex align-items-center gap-3 flex-grow-1">${innerHtml}</div>`;
+
+                return `
+                <div class="d-flex align-items-center gap-3 py-3 border-bottom">
+                    ${wrappedMember}
                     <i class="bi bi-check-all text-success"></i>
                 </div>`;
             }).join("");
@@ -845,14 +869,23 @@ document.addEventListener("DOMContentLoaded", function () {
         row.className = `msg-row ${msg.isSelf ? "outgoing" : "incoming"}`;
         if (msg.id) row.dataset.messageId = msg.id;
 
+        const profileUrl = buildProfileUrl(msg.senderId);
         const avatarHtml = msg.senderAvatar
             ? `<img src="${escapeHtml(msg.senderAvatar)}" alt="${escapeHtml(msg.senderName)}" class="avatar-img" />`
             : initials;
+        const avatarBlock = profileUrl
+            ? `<a href="${profileUrl}" class="msg-avatar profile-link-avatar" title="Xem trang cá nhân ${escapeHtml(msg.senderName)}">${avatarHtml}</a>`
+            : `<div class="msg-avatar" title="${escapeHtml(msg.senderName)}">${avatarHtml}</div>`;
+        const senderNameBlock = !msg.isSelf
+            ? (profileUrl
+                ? `<a href="${profileUrl}" class="msg-sender-name profile-link-name" title="Xem trang cá nhân ${escapeHtml(msg.senderName)}">${escapeHtml(msg.senderName)}</a>`
+                : `<div class="msg-sender-name">${escapeHtml(msg.senderName)}</div>`)
+            : "";
 
         row.innerHTML = `
-            <div class="msg-avatar" title="${escapeHtml(msg.senderName)}">${avatarHtml}</div>
+            ${avatarBlock}
             <div class="msg-bubble-wrap" style="position: relative;">
-                ${!msg.isSelf ? `<div class="msg-sender-name">${escapeHtml(msg.senderName)}</div>` : ""}
+                ${senderNameBlock}
                 <div class="msg-bubble">${replyQuoteHtml}${bubbleContent}</div>
                 <div class="msg-reactions ${msg.isSelf ? "justify-content-end" : ""}">${reactionsHtml}</div>
                 <div class="msg-time d-flex align-items-center ${msg.isSelf ? "justify-content-end" : ""}">
@@ -1448,10 +1481,17 @@ document.addEventListener("DOMContentLoaded", function () {
         const chatHeaderName = document.getElementById("chatHeaderName");
         if (chatHeaderName) chatHeaderName.textContent = resolvedHeaderName;
 
+        const isDirect = !data.isGroup && !!data.otherUserId;
+        const headerProfileUrl = isDirect ? buildProfileUrl(data.otherUserId) : "";
         const chatHeaderAvatar = document.getElementById("chatHeaderAvatar");
         const convAvatarEl = convItem.querySelector(".conv-avatar");
-        if (chatHeaderAvatar && convAvatarEl) {
-            chatHeaderAvatar.innerHTML = convAvatarEl.innerHTML;
+        if (chatHeaderAvatar) {
+            if (convAvatarEl) {
+                chatHeaderAvatar.innerHTML = convAvatarEl.innerHTML;
+            }
+            chatHeaderAvatar.dataset.profileUrl = headerProfileUrl;
+            chatHeaderAvatar.classList.toggle("profile-avatar-clickable", !!headerProfileUrl);
+            chatHeaderAvatar.title = headerProfileUrl ? `Xem trang cá nhân ${resolvedHeaderName}` : resolvedHeaderName;
         }
 
         const chatHeaderStatus = document.getElementById("chatHeaderStatus");
@@ -1466,7 +1506,6 @@ document.addEventListener("DOMContentLoaded", function () {
         if (btnCallEl) btnCallEl.classList.toggle("d-none", !!data.isGroup);
 
         const btnEditNickname = document.getElementById("btnEditNickname");
-        const isDirect = !data.isGroup && !!data.otherUserId;
         if (btnEditNickname) btnEditNickname.classList.toggle("d-none", !isDirect);
 
         const nicknameTargetUserId = document.getElementById("nicknameTargetUserId");
@@ -1509,18 +1548,22 @@ document.addEventListener("DOMContentLoaded", function () {
                 const avatarHtml = m.avatarUrl
                     ? `<img src="${escapeHtml(m.avatarUrl)}" alt="${escapeHtml(m.displayName)}" class="avatar-img" />`
                     : initials;
+                const memberProfileUrl = buildProfileUrl(m.userId);
+                const memberLinkInner = `
+                        <div class="member-avatar flex-shrink-0">${avatarHtml}</div>
+                        <div class="member-details text-truncate">
+                            <h6 class="text-truncate">${escapeHtml(m.displayName)}</h6>
+                            <p class="text-truncate">${escapeHtml(m.role === "Admin" ? "Trưởng nhóm" : (m.bio || "Thành viên"))}</p>
+                        </div>`;
+                const memberLinkBlock = memberProfileUrl
+                    ? `<a href="${memberProfileUrl}" class="d-flex align-items-center gap-2 min-width-0 flex-grow-1 text-decoration-none member-profile-link" title="Xem trang cá nhân ${escapeHtml(m.displayName)}">${memberLinkInner}</a>`
+                    : `<div class="d-flex align-items-center gap-2 min-width-0 flex-grow-1">${memberLinkInner}</div>`;
                 const kickBtn = (data.isGroup && data.isCurrentUserAdmin && m.userId !== currentUserId)
                     ? `<button type="button" class="btn btn-link btn-sm text-danger p-0 btn-kick-member" data-user-id="${m.userId}" title="Xóa khỏi nhóm"><i class="bi bi-x-circle"></i></button>`
                     : "";
                 return `
                     <div class="member-item justify-content-between">
-                        <div class="d-flex align-items-center gap-2 min-width-0">
-                            <div class="member-avatar flex-shrink-0">${avatarHtml}</div>
-                            <div class="member-details text-truncate">
-                                <h6 class="text-truncate">${escapeHtml(m.displayName)}</h6>
-                                <p class="text-truncate">${escapeHtml(m.role === "Admin" ? "Trưởng nhóm" : (m.bio || "Thành viên"))}</p>
-                            </div>
-                        </div>
+                        ${memberLinkBlock}
                         ${kickBtn}
                     </div>
                 `;

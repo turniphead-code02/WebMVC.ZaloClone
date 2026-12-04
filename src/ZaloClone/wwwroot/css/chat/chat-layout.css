@@ -1046,3 +1046,52 @@ body.chat-body {
     padding: 10px 12px;
   }
 }
+
+/* Clickable user avatars & member rows linking to /Profile?id=... */
+a.msg-avatar.profile-link-avatar {
+  text-decoration: none;
+  cursor: pointer;
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+a.msg-avatar.profile-link-avatar:hover {
+  transform: scale(1.06);
+  box-shadow: 0 0 0 2px rgba(0, 104, 255, 0.35);
+}
+
+a.msg-sender-name.profile-link-name {
+  text-decoration: none;
+  cursor: pointer;
+  display: inline-block;
+}
+
+a.msg-sender-name.profile-link-name:hover {
+  color: #0068ff;
+  text-decoration: underline;
+}
+
+.member-profile-link {
+  color: inherit;
+  border-radius: 10px;
+  padding: 4px;
+  margin: -4px;
+  transition: background-color 0.15s ease;
+}
+
+.member-profile-link:hover {
+  background-color: rgba(0, 104, 255, 0.06);
+}
+
+.member-profile-link:hover .member-details h6 {
+  color: #0068ff;
+}
+
+.avatar-chat.profile-avatar-clickable {
+  cursor: pointer;
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.avatar-chat.profile-avatar-clickable:hover {
+  transform: scale(1.04);
+  box-shadow: 0 0 0 2px rgba(0, 104, 255, 0.35);
+}

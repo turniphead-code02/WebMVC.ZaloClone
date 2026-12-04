@@ -310,6 +310,49 @@ public class AccountTests(ZaloAppFactory factory)
         Assert.DoesNotContain("/Profile/EditProfile", html);
     }
 
+    [Fact(DisplayName = "PRF-02 Mở nhóm chat hiển thị link /Profile?id=... trên avatar tin nhắn và danh sách thành viên")]
+    public async Task GroupChat_RendersClickableProfileLinksForMembersAndMessages()
+    {
+        var owner = await TestData.CreateUserAsync(factory, "Trưởng Nhóm Profile");
+        var member1 = await TestData.CreateUserAsync(factory, "Thành Viên Profile 1");
+        var member2 = await TestData.CreateUserAsync(factory, "Thành Viên Profile 2");
+        await TestData.MakeFriendsAsync(factory, owner.Id, member1.Id);
+        await TestData.MakeFriendsAsync(factory, owner.Id, member2.Id);
+
+        var ownerClient = await LoginAsync(factory, owner.Email);
+        var createRes = await TestData.PostFormWithTokenAsync(ownerClient, "/Group/Create",
+        [
+            new("Title", "Nhóm Xem Hồ Sơ"),
+            new("MemberIds", member1.Id.ToString()),
+            new("MemberIds", member2.Id.ToString())
+        ]);
+        using var createJson = System.Text.Json.JsonDocument.Parse(await createRes.Content.ReadAsStringAsync());
+        Assert.True(createJson.RootElement.GetProperty("success").GetBoolean());
+        var groupId = createJson.RootElement.GetProperty("data").GetProperty("id").GetGuid();
+
+        var member1Client = await LoginAsync(factory, member1.Email);
+        var sendRes = await PostJsonWithTokenAsync(member1Client, "/Chat/SendMessage", new
+        {
+            conversationId = groupId,
+            content = "Xin chào cả nhóm"
+        });
+        Assert.Equal(HttpStatusCode.OK, sendRes.StatusCode);
+
+        var homeResponse = await ownerClient.GetAsync($"/?conversationId={groupId}");
+        var html = WebUtility.HtmlDecode(await homeResponse.Content.ReadAsStringAsync());
+
+        Assert.Equal(HttpStatusCode.OK, homeResponse.StatusCode);
+        var expectedHref = $"/Profile?id={member1.Id}";
+        Assert.Contains($"href=\"{expectedHref}\" class=\"msg-avatar profile-link-avatar\"", html);
+        Assert.Contains($"href=\"{expectedHref}\" class=\"msg-sender-name profile-link-name\"", html);
+        Assert.Contains($"href=\"{expectedHref}\" class=\"d-flex align-items-center gap-2 min-width-0 flex-grow-1 text-decoration-none member-profile-link\"", html);
+
+        var profileRes = await ownerClient.GetAsync(expectedHref);
+        var profileHtml = WebUtility.HtmlDecode(await profileRes.Content.ReadAsStringAsync());
+        Assert.Equal(HttpStatusCode.OK, profileRes.StatusCode);
+        Assert.Contains(member1.DisplayName, profileHtml);
+    }
+
     private sealed class FakeEmailSender : IEmailSender
     {
         public bool Result { get; init; } = true;
