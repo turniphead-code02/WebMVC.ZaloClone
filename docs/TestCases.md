@@ -173,7 +173,21 @@ Code liên quan: `FriendRequestService.BlockAsync`, `ChatService.ValidateSendPer
 
 ### 7. Nhóm chat (GRP) — Hải
 
-_P.Long soạn._
+Code liên quan: `Controllers/GroupController.cs`, `Services/Group/GroupService.cs`.
+
+| ID | Tình huống | Tiền điều kiện | Các bước | Mong đợi | Kết quả | Issue |
+|---|---|---|---|---|---|---|
+| GRP-01 | Tạo nhóm 2 người | A có bạn B | A tạo nhóm chỉ chọn B | Báo cần ít nhất 3 thành viên | ✅ Pass (tự động) | |
+| GRP-02 | Chọn người chưa là bạn | A có bạn B, không quen C | A tạo nhóm với B, C | Bị từ chối (C không được tính) | ✅ Pass (tự động) | |
+| GRP-03 | Tạo nhóm hợp lệ | A có bạn B, C | A tạo nhóm với B, C | Tạo thành công, A là trưởng nhóm, B và C thấy nhóm ngay ở Cột 2. **Trước khi sửa, bước này lỗi 500** (xem ghi chú dưới bảng) | ✅ Pass (tự động) | |
+| GRP-04 | Thành viên thường thêm người | Nhóm A (trưởng), B, C | B thêm D vào nhóm (gọi API) | Bị từ chối; nút Thêm không hiện với B | ✅ Pass (tự động) | |
+| GRP-05 | Trưởng nhóm thêm bạn bè | Như GRP-04 | A thêm D (bạn của A) | D vào nhóm, thấy nhóm ngay không cần F5 | ✅ Pass (tự động) | |
+| GRP-06 | Xóa thành viên | Như GRP-04 | B thử xóa C; A xóa C | B bị từ chối; A xóa được, C được báo và nhóm biến khỏi Cột 2 của C | ✅ Pass (tự động) | |
+| GRP-07 | Trưởng nhóm rời nhóm | Như GRP-04 | A rời nhóm, chọn C làm trưởng nhóm | C thành trưởng nhóm, thấy nút Thêm / Giải tán ngay | ✅ Pass (tự động) | |
+| GRP-08 | Giải tán nhóm | Như GRP-04 | B thử giải tán; A giải tán | B bị từ chối; A giải tán được, sau đó không ai gửi tin vào nhóm được | ✅ Pass (tự động) | |
+| GRP-09 | Tin nhắn và file trong nhóm | Nhóm 3 người, 3 trình duyệt | Gửi tin, ảnh, file; thu hồi; ghim | Cả 3 người thấy ngay | ⬜ Chưa test | |
+
+> **Ghi chú:** khi viết test tự động cho phần này đã phát hiện **tạo / thêm / xóa / rời / giải tán nhóm đều lỗi 500 trên DB thật**: tin nhắn hệ thống được gắn người gửi, trong khi DB bắt buộc `sender_id` rỗng (`chk_message_sender_type`), và tạo nhóm lưu chung nhóm với tin nhắn nên bị vòng phụ thuộc. Đã sửa trong `GroupService.cs` (#36, #37).
 
 ### 8. Quản trị (ADM) — Đ.Long
 
