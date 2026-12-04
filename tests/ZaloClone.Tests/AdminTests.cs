@@ -1,5 +1,12 @@
 using System.Net;
+using System.Security.Claims;
+using System.Text.Json;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
+using ZaloClone.Controllers;
+using ZaloClone.Hubs;
 using ZaloClone.Tests.Infrastructure;
 using static ZaloClone.Tests.Infrastructure.TestData;
 using static ZaloClone.Tests.Infrastructure.TestHelpers;
@@ -58,6 +65,43 @@ public class AdminTests(ZaloAppFactory factory)
         Assert.True(IsRedirectToLogin(sessionAfterLock));
         Assert.Equal(HttpStatusCode.OK, loginWhileLocked.StatusCode); // ở lại trang đăng nhập kèm thông báo
         Assert.Equal(HttpStatusCode.Redirect, loginAfterUnlock.StatusCode);
+    }
+
+    [Fact(DisplayName = "ADM-09 ForceLogout chỉ được gửi khi khóa tài khoản")]
+    public async Task Admin_ToggleLock_SendsForceLogoutOnlyWhenLocking()
+    {
+        var user = await CreateUserAsync(factory);
+        var hub = new RecordingHubContext();
+
+        await factory.WithDbAsync(async db =>
+        {
+            var controller = new AdminController(db, hub);
+            controller.ControllerContext = new ControllerContext
+            {
+                HttpContext = new DefaultHttpContext
+                {
+                    User = new ClaimsPrincipal(new ClaimsIdentity(
+                    [
+                        new Claim(ClaimTypes.NameIdentifier, Guid.NewGuid().ToString()),
+                        new Claim(ClaimTypes.Role, "Admin")
+                    ],
+                    "Test"))
+                }
+            };
+
+            await controller.ToggleLock(user.Id);
+
+            var logoutEvent = Assert.Single(hub.Events);
+            Assert.Equal("ForceLogout", logoutEvent.Method);
+            Assert.Equal(ChatHub.GetUserGroupName(user.Id), logoutEvent.GroupName);
+            using var payload = JsonDocument.Parse(JsonSerializer.Serialize(logoutEvent.Arguments.Single()));
+            Assert.Equal("Tài khoản của bạn đã bị khóa.", payload.RootElement.GetProperty("reason").GetString());
+
+            await controller.ToggleLock(user.Id);
+
+            Assert.Single(hub.Events);
+            Assert.False(await db.Users.Where(u => u.Id == user.Id).Select(u => u.IsLocked).SingleAsync());
+        });
     }
 
     [Fact(DisplayName = "ADM-04 Admin xóa mềm thì không đăng nhập được; khôi phục thì vào lại được")]
@@ -168,5 +212,50 @@ public class AdminTests(ZaloAppFactory factory)
         Assert.Equal(HttpStatusCode.Redirect, restoreResp.StatusCode);
         await factory.WithDbAsync(async db =>
             Assert.True((await db.Users.SingleAsync(u => u.Id == victim.Id)).IsDeleted));
+    }
+
+    private sealed record HubEvent(string GroupName, string Method, object?[] Arguments);
+
+    private sealed class RecordingHubContext : IHubContext<ChatHub>
+    {
+        public List<HubEvent> Events { get; } = [];
+        public IHubClients Clients { get; }
+        public IGroupManager Groups { get; } = new NoOpGroupManager();
+
+        public RecordingHubContext() => Clients = new RecordingHubClients(Events);
+    }
+
+    private sealed class RecordingHubClients(List<HubEvent> events) : IHubClients
+    {
+        private IClientProxy Proxy(string groupName) => new RecordingClientProxy(events, groupName);
+
+        public IClientProxy All => Proxy("all");
+        public IClientProxy AllExcept(IReadOnlyList<string> excludedConnectionIds) => Proxy("all-except");
+        public IClientProxy Clients(IReadOnlyList<string> connectionIds) => Proxy("clients");
+        public IClientProxy Group(string groupName) => Proxy(groupName);
+        public IClientProxy Groups(IReadOnlyList<string> groupNames) => Proxy("groups");
+        public IClientProxy GroupExcept(string groupName, IReadOnlyList<string> excludedConnectionIds) => Proxy(groupName);
+        public IClientProxy User(string userId) => Proxy(userId);
+        public IClientProxy Users(IReadOnlyList<string> userIds) => Proxy("users");
+        IClientProxy IHubClients<IClientProxy>.Client(string connectionId) => Proxy(connectionId);
+        ISingleClientProxy IHubClients.Client(string connectionId) => (ISingleClientProxy)Proxy(connectionId);
+    }
+
+    private sealed class RecordingClientProxy(List<HubEvent> events, string groupName) : ISingleClientProxy
+    {
+        public Task SendCoreAsync(string method, object?[] args, CancellationToken cancellationToken = default)
+        {
+            events.Add(new HubEvent(groupName, method, args));
+            return Task.CompletedTask;
+        }
+
+        public Task<T> InvokeCoreAsync<T>(string method, object?[] args, CancellationToken cancellationToken = default) =>
+            Task.FromResult(default(T)!);
+    }
+
+    private sealed class NoOpGroupManager : IGroupManager
+    {
+        public Task AddToGroupAsync(string connectionId, string groupName, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task RemoveFromGroupAsync(string connectionId, string groupName, CancellationToken cancellationToken = default) => Task.CompletedTask;
     }
 }

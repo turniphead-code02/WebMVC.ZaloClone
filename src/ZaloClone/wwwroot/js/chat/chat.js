@@ -207,7 +207,7 @@ document.addEventListener("DOMContentLoaded", function () {
 
     connection.on("ForceLogout", function (data) {
         alert((data && data.reason) || "Phiên đăng nhập của bạn đã hết hiệu lực.");
-        window.location.replace("/Account/Login?expired=true");
+        window.location.replace("/Account/Logout");
     });
 
     // Nhận tin nhắn mới tức thời từ Server
