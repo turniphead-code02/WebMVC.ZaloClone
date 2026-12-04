@@ -429,8 +429,15 @@ public class GroupService : IGroupService
 
         await _context.SaveChangesAsync();
 
-        var convGroupName = ChatHub.GetConversationGroupName(groupId);
-        await _hubContext.Clients.Group(convGroupName).SendAsync("ReceiveMessage", new
+        // Gửi theo user group của người còn lại (người vừa rời không nhận nữa) — #29, #31
+        var remainingUserGroups = (await _context.ConversationMembers
+                .Where(m => m.ConversationId == groupId && m.LeftAt == null)
+                .Select(m => m.UserId)
+                .ToListAsync())
+            .Select(ChatHub.GetUserGroupName)
+            .ToList();
+
+        await _hubContext.Clients.Groups(remainingUserGroups).SendAsync("ReceiveMessage", new
         {
             id = leaveMsg.Id,
             conversationId = groupId,
@@ -443,7 +450,7 @@ public class GroupService : IGroupService
 
         if (promoteMsg != null)
         {
-            await _hubContext.Clients.Group(convGroupName).SendAsync("ReceiveMessage", new
+            await _hubContext.Clients.Groups(remainingUserGroups).SendAsync("ReceiveMessage", new
             {
                 id = promoteMsg.Id,
                 conversationId = groupId,
@@ -452,6 +459,13 @@ public class GroupService : IGroupService
                 content = promoteMsg.Content,
                 messageType = "System",
                 createdAt = promoteMsg.CreatedAt.ToString("HH:mm")
+            });
+
+            // #31: báo trưởng nhóm mới để giao diện hiện ngay nút Thêm / Giải tán / Xóa thành viên
+            await _hubContext.Clients.Groups(remainingUserGroups).SendAsync("GroupOwnerChanged", new
+            {
+                conversationId = groupId,
+                newOwnerId = promotedMember.UserId
             });
         }
 

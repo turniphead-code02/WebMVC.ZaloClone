@@ -1472,6 +1472,22 @@ document.addEventListener("DOMContentLoaded", function () {
         }
     });
 
+    // Đổi trưởng nhóm (#31): đang mở nhóm thì tải lại Cột 4 để nút Thêm / Giải tán / Xóa hiện đúng quyền
+    connection.on("GroupOwnerChanged", async function (data) {
+        if (!data || data.conversationId !== activeConvId) return;
+        const convItem = document.querySelector(`.conv-item[data-id="${data.conversationId}"]`);
+        if (!convItem) return;
+        try {
+            const res = await fetch(`/Home/GetConversationData?conversationId=${encodeURIComponent(data.conversationId)}`);
+            const convData = await res.json();
+            if (convData.success && data.conversationId === activeConvId) {
+                renderConversation(convData, convItem);
+            }
+        } catch (err) {
+            console.error("Lỗi cập nhật quyền trưởng nhóm:", err);
+        }
+    });
+
     // Bị trưởng nhóm xóa khỏi nhóm (#29): bỏ nhóm khỏi Cột 2, đang mở thì báo và đưa ra ngoài
     connection.on("MemberRemoved", function (data) {
         if (!data || !data.conversationId) return;
