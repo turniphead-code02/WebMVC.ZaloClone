@@ -1,5 +1,8 @@
 using System.Diagnostics;
+using System.IO;
+using System.Text.Json;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
@@ -16,17 +19,47 @@ namespace ZaloClone.Controllers;
 [Authorize]
 public class HomeController : Controller
 {
+    private static readonly TimeSpan VietnamOffset = TimeSpan.FromHours(7);
     private readonly AppDbContext _context;
     private readonly IChatService _chatService;
     private readonly ILogger<HomeController> _logger;
     private readonly IHubContext<ChatHub> _hubContext;
+    private readonly IWebHostEnvironment? _env;
 
-    public HomeController(AppDbContext context,IChatService chatService,ILogger<HomeController> logger,IHubContext<ChatHub> hubContext)
+    public HomeController(AppDbContext context, IChatService chatService, ILogger<HomeController> logger, IHubContext<ChatHub> hubContext, IWebHostEnvironment? env = null)
     {
         _context = context;
         _chatService = chatService;
         _logger = logger;
         _hubContext = hubContext;
+        _env = env;
+    }
+
+    private Dictionary<string, string> LoadNicknameMap(Guid userId)
+    {
+        if (_env == null) return new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        var privatePath = Path.Combine(_env.ContentRootPath, "App_Data", "profiles", $"nicknames_{userId:N}.json");
+        var webRoot = string.IsNullOrWhiteSpace(_env.WebRootPath)
+            ? Path.Combine(_env.ContentRootPath, "wwwroot")
+            : _env.WebRootPath;
+        var legacyPath = Path.Combine(webRoot, "uploads", "profiles", $"nicknames_{userId:N}.json");
+        var path = System.IO.File.Exists(privatePath) ? privatePath : legacyPath;
+
+        if (!System.IO.File.Exists(path))
+        {
+            return new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        }
+
+        try
+        {
+            return JsonSerializer.Deserialize<Dictionary<string, string>>(System.IO.File.ReadAllText(path))
+                   ?? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        }
     }
     private async Task NotifyMessageSeenAsync(
     Guid conversationId,
@@ -87,27 +120,22 @@ public class HomeController : Controller
             .Select(m => new { m.ConversationId, m.UserId })
             .ToListAsync();
 
-        // Batch query đếm tin nhắn chưa đọc (tránh N+1 query trong vòng lặp)
+        var blockedUserIds = (await _context.UserBlocks.AsNoTracking()
+            .Where(b => b.BlockerId == currentUserId || b.BlockedId == currentUserId)
+            .Select(b => b.BlockerId == currentUserId ? b.BlockedId : b.BlockerId)
+            .ToListAsync()).ToHashSet();
+
+        // Đếm tin nhắn chưa đọc trực tiếp bằng SQL theo từng hội thoại (tránh tải toàn bộ lịch sử về RAM)
         var unreadCheckThresholds = memberships
             .Where(m => m.Conversation.LastMessage != null && m.LastReadMessageId != m.Conversation.LastMessageId)
             .ToDictionary(m => m.ConversationId, m => m.LastReadMessage?.CreatedAt ?? DateTimeOffset.MinValue);
 
         var unreadCounts = new Dictionary<Guid, int>();
-        if (unreadCheckThresholds.Count > 0)
+        foreach (var (cid, threshold) in unreadCheckThresholds)
         {
-            var checkConvIds = unreadCheckThresholds.Keys.ToList();
-            var minThreshold = unreadCheckThresholds.Values.Min();
-            var recentUnreadCandidates = await _context.Messages
+            unreadCounts[cid] = await _context.Messages
                 .AsNoTracking()
-                .Where(msg => checkConvIds.Contains(msg.ConversationId) && msg.SenderId != currentUserId && msg.CreatedAt > minThreshold)
-                .Select(msg => new { msg.ConversationId, msg.CreatedAt })
-                .ToListAsync();
-
-            foreach (var group in recentUnreadCandidates.GroupBy(x => x.ConversationId))
-            {
-                var threshold = unreadCheckThresholds[group.Key];
-                unreadCounts[group.Key] = group.Count(x => x.CreatedAt > threshold);
-            }
+                .CountAsync(msg => msg.ConversationId == cid && msg.SenderId != currentUserId && msg.CreatedAt > threshold);
         }
 
         var convSummaries = new List<ConversationSummaryDto>();
@@ -125,10 +153,10 @@ public class HomeController : Controller
             if (c.IsGroup)
             {
                 title = c.Title ?? "Nhóm chat";
-                tagText = "Nhóm đồ án";
+                tagText = "Nhóm";
                 tagColor = "primary";
                 isOnline = allMemberUserIdsByConv
-                    .Where(x => x.ConversationId == c.Id)
+                    .Where(x => x.ConversationId == c.Id && !blockedUserIds.Contains(x.UserId))
                     .Any(x => ChatHub.IsUserOnline(x.UserId));
             }
             else
@@ -141,7 +169,7 @@ public class HomeController : Controller
                 avatarUrl = otherUser?.AvatarUrl;
                 tagText = otherUser?.Role == "Admin" ? "Quản trị" : "Bạn bè";
                 tagColor = otherUser?.Role == "Admin" ? "danger" : "info";
-                isOnline = otherUserId.HasValue && ChatHub.IsUserOnline(otherUserId.Value);
+                isOnline = otherUserId.HasValue && !blockedUserIds.Contains(otherUserId.Value) && ChatHub.IsUserOnline(otherUserId.Value);
             }
 
             var lastMsg = c.LastMessage;
@@ -218,7 +246,7 @@ public class HomeController : Controller
                     Content = msg.IsRecalled ? "Tin nhắn đã được thu hồi" : (msg.Content ?? ""),
                     MessageType = msg.IsRecalled ? "Recalled" : msg.MessageType,
                     CreatedAt = msg.CreatedAt,
-                    FormattedTime = msg.CreatedAt.ToString("HH:mm"),
+                    FormattedTime = msg.CreatedAt.ToOffset(VietnamOffset).ToString("HH:mm"),
                     IsSelf = msg.SenderId == currentUserId
                 })
                 .ToListAsync();
@@ -267,8 +295,8 @@ public class HomeController : Controller
                     FileType = a.FileType,
                     FileSize = a.FileSize,
                     FormattedSize = a.FileSize >= 1024 * 1024
-                        ? $"{a.FileSize / (1024 * 1024)}mb"
-                        : $"{a.FileSize / 1024}kb",
+                        ? $"{a.FileSize / (1024 * 1024)} MB"
+                        : $"{Math.Max(1L, (a.FileSize + 1023) / 1024)} KB",
                     StorageKey = a.StorageKey,
                     IconClass = a.FileType.Contains("pdf") ? "bi-file-earmark-pdf text-danger" :
                                 a.FileType.Contains("image") ? "bi-image text-success" :
@@ -330,6 +358,7 @@ public class HomeController : Controller
             .Where(m => m.ConversationId == conversationId &&
                         m.SenderId == currentUserId)
             .OrderByDescending(m => m.CreatedAt)
+            .ThenByDescending(m => m.Id)
             .Select(m => new
             {
                 m.Id,
@@ -357,7 +386,7 @@ public class HomeController : Controller
                     m.LastReadMessageId == lastOwn.Id ||
                     (
                         m.LastReadMessage != null &&
-                        m.LastReadMessage.CreatedAt > lastOwn.CreatedAt
+                        m.LastReadMessage.CreatedAt >= lastOwn.CreatedAt
                     )
                 ))
             .OrderByDescending(m => m.LastReadAt)
@@ -407,7 +436,7 @@ public class HomeController : Controller
                 Content = msg.IsRecalled ? "Tin nhắn đã được thu hồi" : (msg.Content ?? ""),
                 MessageType = msg.IsRecalled ? "Recalled" : msg.MessageType,
                 CreatedAt = msg.CreatedAt,
-                FormattedTime = msg.CreatedAt.ToString("HH:mm"),
+                FormattedTime = msg.CreatedAt.ToOffset(VietnamOffset).ToString("HH:mm"),
                 IsSelf = msg.SenderId == currentUserId
             })
             .ToListAsync();
@@ -450,14 +479,43 @@ public class HomeController : Controller
         }).ToList();
 
         Guid? otherUserId = null;
+        string? partnerDisplayName = null;
+        string? partnerAvatarUrl = null;
+        string? partnerAlias = null;
+        bool isDirectBlocked = false;
+
         if (conv != null && !conv.IsGroup && conv.DirectConversation != null)
         {
             otherUserId = conv.DirectConversation.UserId1 == currentUserId
                 ? conv.DirectConversation.UserId2
                 : conv.DirectConversation.UserId1;
+            var partnerUser = conv.DirectConversation.UserId1 == currentUserId
+                ? conv.DirectConversation.User2
+                : conv.DirectConversation.User1;
+
+            if (partnerUser == null && otherUserId.HasValue)
+            {
+                partnerUser = await _context.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == otherUserId.Value);
+            }
+
+            partnerDisplayName = partnerUser?.DisplayName;
+            partnerAvatarUrl = partnerUser?.AvatarUrl;
+            if (otherUserId.HasValue)
+            {
+                var nickMap = LoadNicknameMap(currentUserId);
+                if (nickMap.TryGetValue(otherUserId.Value.ToString(), out var nick) && !string.IsNullOrWhiteSpace(nick))
+                {
+                    partnerAlias = nick;
+                }
+
+                isDirectBlocked = await _context.UserBlocks.AsNoTracking().AnyAsync(b =>
+                    (b.BlockerId == currentUserId && b.BlockedId == otherUserId.Value) ||
+                    (b.BlockerId == otherUserId.Value && b.BlockedId == currentUserId));
+            }
         }
+
         bool isOnline = otherUserId.HasValue
-            ? ChatHub.IsUserOnline(otherUserId.Value)
+            ? !isDirectBlocked && ChatHub.IsUserOnline(otherUserId.Value)
             : members.Any(m => m.UserId != currentUserId && m.IsOnline);
 
         var attachments = await _context.MessageAttachments
@@ -470,8 +528,8 @@ public class HomeController : Controller
                 FileType = a.FileType,
                 FileSize = a.FileSize,
                 FormattedSize = a.FileSize >= 1024 * 1024
-                    ? $"{a.FileSize / (1024 * 1024)}mb"
-                    : $"{a.FileSize / 1024}kb",
+                    ? $"{a.FileSize / (1024 * 1024)} MB"
+                    : $"{Math.Max(1L, (a.FileSize + 1023) / 1024)} KB",
                 StorageKey = a.StorageKey,
                 IconClass = a.FileType.Contains("pdf") ? "bi-file-earmark-pdf text-danger" :
                             a.FileType.Contains("image") ? "bi-image text-success" :
@@ -488,6 +546,9 @@ public class HomeController : Controller
             isGroup = conv?.IsGroup ?? false,
             isCurrentUserAdmin = membership.Role == "Admin",
             otherUserId,
+            partnerDisplayName,
+            partnerAvatarUrl,
+            partnerAlias,
             isOnline,
             messages,
             members,
@@ -496,6 +557,7 @@ public class HomeController : Controller
     }
 
     [HttpPost]
+    [ValidateAntiForgeryToken]
     public async Task<IActionResult> SendMessage([FromBody] SendMessageRequest req)
     {
         var currentUserId = User.GetUserId();
@@ -518,6 +580,7 @@ public class HomeController : Controller
         return View();
     }
 
+    [AllowAnonymous]
     [ResponseCache(Duration = 0, Location = ResponseCacheLocation.None, NoStore = true)]
     public IActionResult Error()
     {

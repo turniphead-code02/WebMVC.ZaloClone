@@ -10,10 +10,12 @@
 	var activeConv = Model.ActiveConversation;
 	var activeConvId = activeConv?.Id.ToString() ?? "";
 
+	string privateNickPath = System.IO.Path.Combine(Env.ContentRootPath, "App_Data", "profiles", $"nicknames_{Model.CurrentUser.Id:N}.json");
 	string webRoot = string.IsNullOrWhiteSpace(Env.WebRootPath)
 		? System.IO.Path.Combine(Env.ContentRootPath, "wwwroot")
 		: Env.WebRootPath;
-	string nickPath = System.IO.Path.Combine(webRoot, "uploads", "profiles", $"nicknames_{Model.CurrentUser.Id:N}.json");
+	string legacyNickPath = System.IO.Path.Combine(webRoot, "uploads", "profiles", $"nicknames_{Model.CurrentUser.Id:N}.json");
+	string nickPath = System.IO.File.Exists(privateNickPath) ? privateNickPath : legacyNickPath;
 	var nicknameMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 	if (System.IO.File.Exists(nickPath))
 	{
@@ -95,9 +97,12 @@
 						@(Model.CurrentUser.DisplayName.Length > 0 ? Model.CurrentUser.DisplayName.Substring(0, 1) : "U")
 					}
 				</a>
-				<a href="/Account/Logout" class="nav-item-btn text-danger" title="Đăng xuất">
-					<i class="bi bi-box-arrow-right"></i>
-				</a>
+				<form asp-controller="Account" asp-action="Logout" method="post" class="m-0">
+					@Html.AntiForgeryToken()
+					<button type="submit" class="nav-item-btn text-danger border-0 bg-transparent" title="Đăng xuất">
+						<i class="bi bi-box-arrow-right"></i>
+					</button>
+				</form>
 			</div>
 		</aside>
 
@@ -107,7 +112,7 @@
 			<!-- Header -->
 			<div class="conv-header">
 				<div class="title-wrap">
-					<h4>Messages</h4>
+					<h4>Tin nhắn</h4>
 					<span class="badge-count">@Model.Conversations.Count</span>
 				</div>
 				<button type="button" class="btn-add-chat" data-bs-toggle="modal" data-bs-target="#createGroupModal" title="Tạo nhóm trò chuyện mới">
@@ -119,7 +124,7 @@
 			<div class="conv-search-box">
 				<div class="search-inner">
 					<i class="bi bi-search"></i>
-					<input type="text" id="searchConvInput" placeholder="Search messages..." />
+					<input type="text" id="searchConvInput" placeholder="Tìm cuộc trò chuyện..." />
 				</div>
 			</div>
 
@@ -129,13 +134,16 @@
 				{
 					@foreach (var conv in Model.Conversations)
 					{
-						var initial = !string.IsNullOrEmpty(conv.Title) ? conv.Title.Substring(0, 1) : "Z";
+						var displayTitle = !conv.IsGroup && conv.OtherUserId.HasValue
+							? GetAlias(conv.OtherUserId.Value, conv.Title)
+							: conv.Title;
+						var initial = !string.IsNullOrEmpty(displayTitle) ? displayTitle.Substring(0, 1) : "C";
 						<a href="?conversationId=@conv.Id" class="conv-item @(conv.IsActive ? "active" : "")" data-id="@conv.Id" data-other-user-id="@(conv.OtherUserId?.ToString() ?? "")">
 							<div class="conv-avatar-wrap">
 								<div class="conv-avatar">
 									@if (!string.IsNullOrWhiteSpace(conv.AvatarUrl))
 									{
-										<img src="@conv.AvatarUrl" alt="@conv.Title" class="avatar-img" />
+										<img src="@conv.AvatarUrl" alt="@displayTitle" class="avatar-img" />
 									}
 									else
 									{
@@ -146,7 +154,7 @@
 							</div>
 							<div class="conv-info">
 								<div class="conv-info-top">
-									<span class="conv-name">@conv.Title</span>
+									<span class="conv-name">@displayTitle</span>
 									<span class="conv-time">@conv.FormattedTime</span>
 								</div>
 								<div class="d-flex align-items-center justify-content-between gap-2">
@@ -189,28 +197,25 @@
 							}
 						</div>
 						<div class="name-status">
-							<div class="d-flex align-items-center gap-2">
-								<h5 id="chatHeaderName" class="mb-0">@activeHeaderTitle</h5>
-								@if (activePartner != null)
-								{
-									<button type="button" class="btn btn-link btn-sm p-0 text-secondary" data-bs-toggle="modal" data-bs-target="#nicknameModal" title="Đặt tên gợi nhớ">
-										<i class="bi bi-pencil"></i>
-									</button>
-								}
+							<div class="d-flex align-items-center gap-2 min-width-0">
+								<h5 id="chatHeaderName" class="mb-0 text-truncate">@activeHeaderTitle</h5>
+								<button type="button" id="btnEditNickname" class="btn btn-link btn-sm p-0 text-secondary @(activePartner != null ? "" : "d-none")" data-bs-toggle="modal" data-bs-target="#nicknameModal" title="Đặt tên gợi nhớ">
+									<i class="bi bi-pencil"></i>
+								</button>
 							</div>
 							<div class="status-badge @(activeConv.IsOnline ? "" : "offline")" id="chatHeaderStatus" data-other-user-id="@(activeConv.OtherUserId?.ToString() ?? "")">
 								<span class="dot"></span>
-								<span>@(activeConv.IsOnline ? "Online" : "Offline")</span>
+								<span>@(activeConv.IsOnline ? "Trực tuyến" : "Ngoại tuyến")</span>
 							</div>
 						</div>
 					</div>
 					<div class="header-actions">
-						<button class="btn-call" id="btnStartCall" type="button" title="Bắt đầu cuộc gọi thoại WebRTC">
+						<button class="btn-call @(activeConv.IsGroup ? "d-none" : "")" id="btnStartCall" type="button" title="Bắt đầu cuộc gọi thoại WebRTC">
 							<i class="bi bi-telephone-fill"></i>
-							<span>Call</span>
+							<span>Gọi thoại</span>
 						</button>
-						<button class="btn-more-options" type="button" title="Tùy chọn">
-							<i class="bi bi-three-dots-vertical"></i>
+						<button class="btn-more-options" id="btnToggleDirectory" type="button" title="Thông tin hội thoại">
+							<i class="bi bi-layout-sidebar-inset-reverse"></i>
 						</button>
 					</div>
 				</header>
@@ -259,7 +264,7 @@
 						<i class="bi bi-paperclip"></i>
 					</button>
 					<input type="file" id="fileAttachmentInput" style="display: none;" />
-					<input type="text" id="inputMessage" class="input-message-box" placeholder="Type a message..." autocomplete="off" />
+					<input type="text" id="inputMessage" class="input-message-box" placeholder="Nhập tin nhắn..." autocomplete="off" />
 					<button class="btn-send" id="btnSend" type="button" title="Gửi tin nhắn">
 						<i class="bi bi-send-fill"></i>
 					</button>
@@ -277,19 +282,19 @@
 
 
 		<!-- ==================== CỘT 4: DIRECTORY PANEL ==================== -->
-		<aside class="directory-panel">
+		<aside class="directory-panel" id="directoryPanel">
 			<div class="directory-header">
-				<h5>Directory</h5>
-				<button class="btn-more-options" type="button">
-					<i class="bi bi-three-dots-vertical"></i>
+				<h5>Thông tin hội thoại</h5>
+				<button class="btn-more-options d-none" id="btnCloseDirectory" type="button" title="Đóng">
+					<i class="bi bi-x-lg"></i>
 				</button>
 			</div>
 
-			<!-- Team Members -->
+			<!-- Thành viên -->
 			<div class="directory-section">
 				<div class="section-title-wrap justify-content-between">
 					<div class="d-flex align-items-center gap-2">
-						<h6 class="section-title">Team Members</h6>
+						<h6 class="section-title">Thành viên</h6>
 						<span class="section-badge" id="directoryMemberCount">@(activeConv?.Members.Count ?? 0)</span>
 					</div>
                     <button type="button" id="btnOpenAddMembers" class="btn btn-sm btn-outline-primary rounded-pill py-0 px-2 @(activeConv?.IsGroup == true && activeConv?.IsCurrentUserAdmin == true ? "" : "d-none")" data-bs-toggle="modal" data-bs-target="#addGroupMembersModal" title="Thêm thành viên vào nhóm">
@@ -347,7 +352,7 @@
 			<!-- Shared Files -->
 			<div class="directory-section">
 				<div class="section-title-wrap">
-					<h6 class="section-title">Files</h6>
+					<h6 class="section-title">Tệp chia sẻ</h6>
 					<span class="section-badge" id="directoryFileCount">@(activeConv?.Attachments.Count ?? 0)</span>
 				</div>
 				<div class="file-list" id="directoryFileList">
@@ -476,51 +481,53 @@
 	<!-- Thông báo kết bạn real-time + badge icon Bạn bè (Cặp 2 - Tài) -->
 	<script src="~/js/friend/friend-notify.js" asp-append-version="true"></script>
 
-	@if (activePartner != null)
-	{
-		var partnerInit = !string.IsNullOrEmpty(activePartner.DisplayName) ? activePartner.DisplayName.Substring(0, 1).ToUpper() : "U";
-		<div class="modal fade" id="nicknameModal" tabindex="-1" aria-hidden="true">
-			<div class="modal-dialog modal-dialog-centered" style="max-width: 400px;">
-				<div class="modal-content rounded-4 border-0 shadow">
-					<form asp-controller="Profile" asp-action="SaveNickname" method="post">
-						@Html.AntiForgeryToken()
-						<input type="hidden" name="targetUserId" value="@activePartner.UserId" />
-						<input type="hidden" name="returnConvId" value="@activeConvId" />
-						<div class="modal-header border-bottom py-3">
-							<h6 class="modal-title fw-bold mb-0">Đặt tên gợi nhớ</h6>
-							<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Đóng"></button>
+	@{
+		var partnerInit = activePartner != null && !string.IsNullOrEmpty(activePartner.DisplayName)
+			? activePartner.DisplayName.Substring(0, 1).ToUpper()
+			: "C";
+	}
+	<div class="modal fade" id="nicknameModal" tabindex="-1" aria-hidden="true">
+		<div class="modal-dialog modal-dialog-centered" style="max-width: 400px;">
+			<div class="modal-content rounded-4 border-0 shadow">
+				<form asp-controller="Profile" asp-action="SaveNickname" method="post">
+					@Html.AntiForgeryToken()
+					<input type="hidden" id="nicknameTargetUserId" name="targetUserId" value="@(activePartner?.UserId.ToString() ?? "")" />
+					<input type="hidden" id="nicknameReturnConvId" name="returnConvId" value="@activeConvId" />
+					<div class="modal-header border-bottom py-3">
+						<h6 class="modal-title fw-bold mb-0">Đặt tên gợi nhớ</h6>
+						<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Đóng"></button>
+					</div>
+					<div class="modal-body text-center px-4 py-4">
+						<div id="nicknamePartnerAvatar" class="mx-auto mb-3 rounded-circle d-flex align-items-center justify-content-center fw-bold fs-3 text-white overflow-hidden"
+							 style="width: 72px; height: 72px; background-color: #0068ff;">
+							@if (activePartner != null && !string.IsNullOrWhiteSpace(activePartner.AvatarUrl))
+							{
+								<img src="@activePartner.AvatarUrl" alt="@activePartner.DisplayName" style="width:100%;height:100%;object-fit:cover;" />
+							}
+							else
+							{
+								@partnerInit
+							}
 						</div>
-						<div class="modal-body text-center px-4 py-4">
-							<div class="mx-auto mb-3 rounded-circle d-flex align-items-center justify-content-center fw-bold fs-3 text-white overflow-hidden"
-								 style="width: 72px; height: 72px; background-color: #0068ff;">
-								@if (!string.IsNullOrWhiteSpace(activePartner.AvatarUrl))
-								{
-									<img src="@activePartner.AvatarUrl" alt="@activePartner.DisplayName" style="width:100%;height:100%;object-fit:cover;" />
-								}
-								else
-								{
-									@partnerInit
-								}
-							</div>
-							<p class="small text-muted mb-3">
-								Hãy đặt cho <strong class="text-dark">@activePartner.DisplayName</strong> một cái tên dễ nhớ.<br />
-								Lưu ý: Tên gợi nhớ sẽ chỉ hiển thị riêng với bạn.
-							</p>
-							<input type="text"
-								   name="nickname"
-								   class="form-control rounded-3"
-								   value="@activeHeaderTitle"
-								   placeholder="Nhập tên gợi nhớ (để trống để về tên gốc)..."
-								   maxlength="80" />
-						</div>
-						<div class="modal-footer border-top-0 pt-0 px-4 pb-3">
-							<button type="button" class="btn btn-light px-4 fw-semibold" data-bs-dismiss="modal">Hủy</button>
-							<button type="submit" class="btn btn-primary px-4 fw-semibold" style="background-color:#0068ff;">Xác nhận</button>
-						</div>
-					</form>
-				</div>
+						<p class="small text-muted mb-3">
+							Hãy đặt cho <strong id="nicknamePartnerName" class="text-dark">@(activePartner?.DisplayName ?? "")</strong> một cái tên dễ nhớ.<br />
+							Lưu ý: Tên gợi nhớ sẽ chỉ hiển thị riêng với bạn.
+						</p>
+						<input type="text"
+							   id="nicknameInput"
+							   name="nickname"
+							   class="form-control rounded-3"
+							   value="@(activePartner != null ? activeHeaderTitle : "")"
+							   placeholder="Nhập tên gợi nhớ (để trống để về tên gốc)..."
+							   maxlength="80" />
+					</div>
+					<div class="modal-footer border-top-0 pt-0 px-4 pb-3">
+						<button type="button" class="btn btn-light px-4 fw-semibold" data-bs-dismiss="modal">Hủy</button>
+						<button type="submit" class="btn btn-primary px-4 fw-semibold" style="background-color:#0068ff;">Xác nhận</button>
+					</div>
+				</form>
 			</div>
 		</div>
-	}
+	</div>
 </body>
 </html>

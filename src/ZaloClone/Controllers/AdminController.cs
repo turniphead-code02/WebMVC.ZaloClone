@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using ZaloClone.Data;
 using ZaloClone.Hubs;
+using ZaloClone.Infrastructure;
 
 namespace ZaloClone.Controllers;
 
@@ -18,6 +19,8 @@ public class AdminController : Controller
         _context = context;
         _hubContext = hubContext;
     }
+
+    public IActionResult Index() => RedirectToAction(nameof(Admin));
 
     // GET: /Admin/Admin (Quản lý người dùng)
     public async Task<IActionResult> Admin(string searchTerm = "", string statusFilter = "All", int page = 1)
@@ -56,6 +59,8 @@ public class AdminController : Controller
         if (page > totalPages) page = totalPages;
 
         var pagedUsers = await query
+            .OrderBy(u => u.CreatedAt)
+            .ThenBy(u => u.Id)
             .Skip((page - 1) * pageSize)
             .Take(pageSize)
             .ToListAsync();
@@ -92,11 +97,11 @@ public class AdminController : Controller
 
         if (groupStatusFilter == "Active")
         {
-            query = query.Where(c => c.Members.Any());
+            query = query.Where(c => c.Members.Any(m => m.LeftAt == null));
         }
         else if (groupStatusFilter == "Inactive")
         {
-            query = query.Where(c => !c.Members.Any());
+            query = query.Where(c => !c.Members.Any(m => m.LeftAt == null));
         }
 
         int totalGroupsCount = await query.CountAsync();
@@ -106,6 +111,8 @@ public class AdminController : Controller
         if (page > totalPages) page = totalPages;
 
         var pagedGroups = await query
+            .OrderBy(c => c.CreatedAt)
+            .ThenBy(c => c.Id)
             .Skip((page - 1) * pageSize)
             .Take(pageSize)
             .ToListAsync();
@@ -122,14 +129,20 @@ public class AdminController : Controller
     [ValidateAntiForgeryToken]
     public async Task<IActionResult> ToggleLock(Guid userId)
     {
+        var currentAdminId = User.GetUserId();
         var user = await _context.Users.FindAsync(userId);
-        if (user != null && user.Role != "Admin")
+        if (user != null && !string.Equals(user.Role, "Admin", StringComparison.OrdinalIgnoreCase) && user.Id != currentAdminId)
         {
             user.IsLocked = !user.IsLocked;
+            user.SecurityStamp = Guid.NewGuid();
             user.UpdatedAt = DateTimeOffset.UtcNow;
             await _context.SaveChangesAsync();
 
-            await _hubContext.Clients.User(userId.ToString()).SendAsync("ForceLogout", new { reason = "Tài khoản của bạn đã bị khóa." });
+            if (user.IsLocked)
+            {
+                await _hubContext.Clients.Group(ChatHub.GetUserGroupName(userId))
+                    .SendAsync("ForceLogout", new { reason = "Tài khoản của bạn đã bị khóa." });
+            }
         }
 
         return RedirectToAction(nameof(Admin));
@@ -139,18 +152,38 @@ public class AdminController : Controller
     [ValidateAntiForgeryToken]
     public async Task<IActionResult> ToggleDelete(Guid userId)
     {
+        var currentAdminId = User.GetUserId();
         var user = await _context.Users.FindAsync(userId);
-        if (user != null && user.Role != "Admin")
+        if (user != null && !string.Equals(user.Role, "Admin", StringComparison.OrdinalIgnoreCase) && user.Id != currentAdminId)
         {
+            // Nếu đang khôi phục tài khoản, kiểm tra trùng Email / SĐT với tài khoản active khác để tránh lỗi DbUpdateException
+            if (user.IsDeleted)
+            {
+                var emailLower = user.Email.ToLowerInvariant();
+                var emailConflict = await _context.Users.AsNoTracking()
+                    .AnyAsync(u => !u.IsDeleted && u.Id != user.Id && u.Email.ToLower() == emailLower);
+                var phoneConflict = !string.IsNullOrWhiteSpace(user.PhoneNumber) &&
+                    await _context.Users.AsNoTracking()
+                        .AnyAsync(u => !u.IsDeleted && u.Id != user.Id && u.PhoneNumber == user.PhoneNumber);
+
+                if (emailConflict || phoneConflict)
+                {
+                    TempData["ErrorMessage"] = "Không thể khôi phục vì Email hoặc Số điện thoại đã được một tài khoản khác đang hoạt động sử dụng.";
+                    return RedirectToAction(nameof(Admin));
+                }
+            }
+
             user.IsDeleted = !user.IsDeleted;
             // DB ràng buộc chk_soft_delete: đã xóa thì phải có deleted_at, khôi phục thì xóa deleted_at
             user.DeletedAt = user.IsDeleted ? DateTimeOffset.UtcNow : null;
+            user.SecurityStamp = Guid.NewGuid();
             user.UpdatedAt = DateTimeOffset.UtcNow;
             await _context.SaveChangesAsync();
 
             if (user.IsDeleted)
             {
-                await _hubContext.Clients.User(userId.ToString()).SendAsync("ForceLogout", new { reason = "Tài khoản của bạn đã bị xóa." });
+                await _hubContext.Clients.Group(ChatHub.GetUserGroupName(userId))
+                    .SendAsync("ForceLogout", new { reason = "Tài khoản của bạn đã bị xóa." });
             }
         }
 

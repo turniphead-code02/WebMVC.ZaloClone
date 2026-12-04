@@ -15,7 +15,9 @@
     document.addEventListener('click', async function (event) {
         const requestButton = event.target.closest('[data-request-action]');
         const blockButton = event.target.closest('[data-friend-block]');
-        const button = requestButton || blockButton;
+        const unfriendButton = event.target.closest('[data-friend-unfriend]');
+        const unblockButton = event.target.closest('[data-friend-unblock]');
+        const button = requestButton || blockButton || unfriendButton || unblockButton;
         if (!button) return;
 
         if (!tokenInput) {
@@ -24,10 +26,19 @@
         }
 
         if (blockButton && !window.confirm('Bạn chắc chắn muốn chặn người này?')) return;
+        if (unfriendButton && !window.confirm('Bạn chắc chắn muốn hủy kết bạn với người này?')) return;
+        if (unblockButton && !window.confirm('Bạn muốn bỏ chặn người này?')) return;
 
-        const values = requestButton
-            ? { requestId: button.dataset.requestId }
-            : { friendId: button.dataset.friendBlock };
+        let values;
+        if (requestButton) {
+            values = { requestId: button.dataset.requestId };
+        } else if (blockButton) {
+            values = { friendId: button.dataset.friendBlock };
+        } else if (unfriendButton) {
+            values = { friendId: button.dataset.friendUnfriend };
+        } else {
+            values = { targetUserId: button.dataset.friendUnblock };
+        }
 
         button.disabled = true;
         try {
@@ -36,16 +47,29 @@
                 headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' },
                 body: new URLSearchParams({ ...values, __RequestVerificationToken: tokenInput.value })
             });
-            const result = await response.json();
-            if (!response.ok || !result.success) {
-                throw new Error(result.message || 'Thao tác chưa thực hiện được.');
+
+            const contentType = response.headers.get('content-type') || '';
+            const result = contentType.includes('application/json') ? await response.json() : null;
+            if (!response.ok || !result || !result.success) {
+                throw new Error((result && result.message) || 'Thao tác chưa thực hiện được.');
             }
 
             showMessage(result.message || 'Đã cập nhật.', false);
+            if (blockButton || unblockButton) {
+                setTimeout(function () { window.location.reload(); }, 450);
+                return;
+            }
+
             const row = requestButton
                 ? button.closest('[data-request-row]')
                 : button.closest('[data-friend-row]');
-            if (row) row.remove();
+            if (row) {
+                const list = row.parentElement;
+                row.remove();
+                if (list && list.children.length === 0) {
+                    setTimeout(function () { window.location.reload(); }, 450);
+                }
+            }
         } catch (error) {
             showMessage(error.message || 'Có lỗi xảy ra. Vui lòng thử lại.', true);
             button.disabled = false;

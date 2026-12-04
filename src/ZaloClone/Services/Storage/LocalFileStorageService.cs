@@ -88,20 +88,35 @@ public class LocalFileStorageService : IFileStorageService
         }
 
         var cleanKey = storageKey.Replace('\\', '/').TrimStart('/');
+        string rootDir;
+        string candidatePath;
+
         if (cleanKey.StartsWith("private/", StringComparison.OrdinalIgnoreCase))
         {
+            rootDir = Path.GetFullPath(Path.Combine(_environment.ContentRootPath, "App_Data", "uploads"));
             var subPath = cleanKey["private/".Length..].Replace('/', Path.DirectorySeparatorChar);
-            return Path.Combine(_environment.ContentRootPath, "App_Data", "uploads", subPath);
+            candidatePath = Path.GetFullPath(Path.Combine(rootDir, subPath));
         }
-
-        if (cleanKey.StartsWith("samples/", StringComparison.OrdinalIgnoreCase))
+        else if (cleanKey.StartsWith("samples/", StringComparison.OrdinalIgnoreCase))
         {
+            rootDir = Path.GetFullPath(Path.Combine(_environment.ContentRootPath, "App_Data", "uploads"));
             var subPath = cleanKey.Replace('/', Path.DirectorySeparatorChar);
-            return Path.Combine(_environment.ContentRootPath, "App_Data", "uploads", subPath);
+            candidatePath = Path.GetFullPath(Path.Combine(rootDir, subPath));
+        }
+        else
+        {
+            rootDir = Path.GetFullPath(_environment.WebRootPath);
+            var normalizedKey = cleanKey.Replace('/', Path.DirectorySeparatorChar);
+            candidatePath = Path.GetFullPath(Path.Combine(rootDir, normalizedKey));
         }
 
-        var normalizedKey = cleanKey.Replace('/', Path.DirectorySeparatorChar);
-        return Path.Combine(_environment.WebRootPath, normalizedKey);
+        var rootPrefix = rootDir.EndsWith(Path.DirectorySeparatorChar)
+            ? rootDir
+            : rootDir + Path.DirectorySeparatorChar;
+
+        return candidatePath.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase)
+            ? candidatePath
+            : string.Empty;
     }
 
     public Task DeleteFileAsync(string storageKey, CancellationToken cancellationToken = default)

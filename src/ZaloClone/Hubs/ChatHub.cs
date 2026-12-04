@@ -12,6 +12,7 @@ namespace ZaloClone.Hubs;
 public class ChatHub : Hub
 {
     private static readonly ConcurrentDictionary<Guid, ConcurrentDictionary<string, byte>> _onlineUsers = new();
+    private static readonly object _presenceLock = new();
 
     private readonly AppDbContext _dbContext;
     private readonly IServiceProvider _serviceProvider;
@@ -24,8 +25,68 @@ public class ChatHub : Hub
         _logger = logger;
     }
 
-    public static bool IsUserOnline(Guid userId) =>
-        _onlineUsers.TryGetValue(userId, out var connections) && !connections.IsEmpty;
+    public static bool IsUserOnline(Guid userId)
+    {
+        lock (_presenceLock)
+        {
+            return _onlineUsers.TryGetValue(userId, out var connections) && !connections.IsEmpty;
+        }
+    }
+
+    private async Task<bool> IsActiveUserAsync(Guid userId)
+    {
+        if (userId == Guid.Empty) return false;
+        return await _dbContext.Users.AsNoTracking()
+            .AnyAsync(u => u.Id == userId && !u.IsDeleted && !u.IsLocked && !u.MustChangePassword);
+    }
+
+    private async Task<List<Guid>> GetBlockedUserIdsAsync(Guid userId)
+    {
+        return await _dbContext.UserBlocks.AsNoTracking()
+            .Where(b => b.BlockerId == userId || b.BlockedId == userId)
+            .Select(b => b.BlockerId == userId ? b.BlockedId : b.BlockerId)
+            .Distinct()
+            .ToListAsync();
+    }
+
+    private async Task<List<Guid>> GetAuthorizedPeerIdsAsync(Guid conversationId, Guid userId, bool checkBlock = true)
+    {
+        if (!await IsActiveUserAsync(userId))
+        {
+            return new List<Guid>();
+        }
+
+        var isMember = await _dbContext.ConversationMembers.AsNoTracking()
+            .AnyAsync(m => m.ConversationId == conversationId && m.UserId == userId && m.LeftAt == null);
+        if (!isMember)
+        {
+            return new List<Guid>();
+        }
+
+        if (checkBlock)
+        {
+            var conv = await _dbContext.Conversations.AsNoTracking()
+                .Include(c => c.DirectConversation)
+                .FirstOrDefaultAsync(c => c.Id == conversationId);
+            if (conv != null && !conv.IsGroup && conv.DirectConversation != null)
+            {
+                var u1 = conv.DirectConversation.UserId1;
+                var u2 = conv.DirectConversation.UserId2;
+                var isBlocked = await _dbContext.UserBlocks.AsNoTracking().AnyAsync(b =>
+                    (b.BlockerId == u1 && b.BlockedId == u2) ||
+                    (b.BlockerId == u2 && b.BlockedId == u1));
+                if (isBlocked)
+                {
+                    return new List<Guid>();
+                }
+            }
+        }
+
+        return await _dbContext.ConversationMembers.AsNoTracking()
+            .Where(m => m.ConversationId == conversationId && m.LeftAt == null && m.UserId != userId)
+            .Select(m => m.UserId)
+            .ToListAsync();
+    }
 
     private async Task<List<string>> GetPeerUserGroupsAsync(Guid userId)
     {
@@ -41,8 +102,11 @@ public class ChatHub : Hub
             .Select(f => f.UserId1 == userId ? f.UserId2 : f.UserId1)
             .ToListAsync();
 
+        var blockedIds = await GetBlockedUserIdsAsync(userId);
+
         return convMemberIds
             .Union(friendIds)
+            .Except(blockedIds)
             .Distinct()
             .Select(GetUserGroupName)
             .ToList();
@@ -53,21 +117,21 @@ public class ChatHub : Hub
         var userId = Context.User.GetUserId();
         if (userId != Guid.Empty)
         {
-            var conns = _onlineUsers.GetOrAdd(userId, _ => new ConcurrentDictionary<string, byte>());
-            bool isFirstConnection = conns.IsEmpty;
-            conns.TryAdd(Context.ConnectionId, 0);
+            if (!await IsActiveUserAsync(userId))
+            {
+                Context.Abort();
+                return;
+            }
+
+            bool isFirstConnection;
+            lock (_presenceLock)
+            {
+                var conns = _onlineUsers.GetOrAdd(userId, _ => new ConcurrentDictionary<string, byte>());
+                isFirstConnection = conns.IsEmpty;
+                conns.TryAdd(Context.ConnectionId, 0);
+            }
 
             await Groups.AddToGroupAsync(Context.ConnectionId, GetUserGroupName(userId));
-
-            var activeConvIds = await _dbContext.ConversationMembers
-                .Where(m => m.UserId == userId && m.LeftAt == null)
-                .Select(m => m.ConversationId)
-                .ToListAsync();
-
-            foreach (var convId in activeConvIds)
-            {
-                await Groups.AddToGroupAsync(Context.ConnectionId, GetConversationGroupName(convId));
-            }
 
             if (isFirstConnection)
             {
@@ -95,13 +159,16 @@ public class ChatHub : Hub
         if (userId != Guid.Empty)
         {
             bool wentOffline = false;
-            if (_onlineUsers.TryGetValue(userId, out var conns))
+            lock (_presenceLock)
             {
-                conns.TryRemove(Context.ConnectionId, out _);
-                if (conns.IsEmpty)
+                if (_onlineUsers.TryGetValue(userId, out var conns))
                 {
-                    _onlineUsers.TryRemove(userId, out _);
-                    wentOffline = true;
+                    conns.TryRemove(Context.ConnectionId, out _);
+                    if (conns.IsEmpty)
+                    {
+                        _onlineUsers.TryRemove(userId, out _);
+                        wentOffline = true;
+                    }
                 }
             }
 
@@ -138,14 +205,10 @@ public class ChatHub : Hub
         var userId = Context.User.GetUserId();
         if (userId == Guid.Empty) return;
 
-        var senderName = Context.User.GetDisplayName();
-        var memberIds = await _dbContext.ConversationMembers
-            .Where(m => m.ConversationId == conversationId && m.LeftAt == null && m.UserId != userId)
-            .Select(m => m.UserId)
-            .ToListAsync();
-
+        var memberIds = await GetAuthorizedPeerIdsAsync(conversationId, userId);
         if (memberIds.Count > 0)
         {
+            var senderName = Context.User.GetDisplayName();
             await Clients.Groups(memberIds.Select(GetUserGroupName).ToList())
                 .SendAsync("UserTyping", new { conversationId, userId, senderName });
         }
@@ -157,7 +220,7 @@ public class ChatHub : Hub
     public async Task MarkAsRead(Guid conversationId, Guid? lastMessageId)
     {
         var userId = Context.User.GetUserId();
-        if (userId == Guid.Empty) return;
+        if (!await IsActiveUserAsync(userId)) return;
 
         var member = await _dbContext.ConversationMembers
             .Include(m => m.LastReadMessage)
@@ -173,7 +236,7 @@ public class ChatHub : Hub
 
         var message = lastMessageId.HasValue
             ? await messages.FirstOrDefaultAsync(m => m.Id == lastMessageId.Value)
-            : await messages.OrderByDescending(m => m.CreatedAt)
+            : await messages.OrderByDescending(m => m.CreatedAt).ThenByDescending(m => m.Id)
                 .FirstOrDefaultAsync();
 
         if (message == null) return;
@@ -234,13 +297,7 @@ public class ChatHub : Hub
     public async Task CallUser(Guid conversationId)
     {
         var callerId = Context.User.GetUserId();
-        if (callerId == Guid.Empty) return;
-
-        var peerIds = await _dbContext.ConversationMembers
-            .Where(m => m.ConversationId == conversationId && m.LeftAt == null && m.UserId != callerId)
-            .Select(m => m.UserId)
-            .ToListAsync();
-
+        var peerIds = await GetAuthorizedPeerIdsAsync(conversationId, callerId);
         if (peerIds.Count == 0) return;
 
         await Clients.Groups(peerIds.Select(GetUserGroupName).ToList()).SendAsync("IncomingCall", new
@@ -254,7 +311,8 @@ public class ChatHub : Hub
     public async Task AcceptCall(Guid conversationId, Guid callerId)
     {
         var accepterId = Context.User.GetUserId();
-        if (accepterId == Guid.Empty) return;
+        var peerIds = await GetAuthorizedPeerIdsAsync(conversationId, accepterId);
+        if (!peerIds.Contains(callerId)) return;
 
         await Clients.Group(GetUserGroupName(callerId)).SendAsync("CallAccepted", new
         {
@@ -267,7 +325,8 @@ public class ChatHub : Hub
     public async Task RejectCall(Guid conversationId, Guid callerId, string? reason = null)
     {
         var rejecterId = Context.User.GetUserId();
-        if (rejecterId == Guid.Empty) return;
+        var peerIds = await GetAuthorizedPeerIdsAsync(conversationId, rejecterId);
+        if (!peerIds.Contains(callerId)) return;
 
         await Clients.Group(GetUserGroupName(callerId)).SendAsync("CallRejected", new
         {
@@ -280,13 +339,7 @@ public class ChatHub : Hub
     public async Task EndCall(Guid conversationId)
     {
         var userId = Context.User.GetUserId();
-        if (userId == Guid.Empty) return;
-
-        var peerIds = await _dbContext.ConversationMembers
-            .Where(m => m.ConversationId == conversationId && m.LeftAt == null && m.UserId != userId)
-            .Select(m => m.UserId)
-            .ToListAsync();
-
+        var peerIds = await GetAuthorizedPeerIdsAsync(conversationId, userId, checkBlock: false);
         if (peerIds.Count > 0)
         {
             await Clients.Groups(peerIds.Select(GetUserGroupName).ToList()).SendAsync("CallEnded", new
@@ -300,13 +353,9 @@ public class ChatHub : Hub
     public async Task SendWebRtcSignal(Guid conversationId, string signalJson)
     {
         var userId = Context.User.GetUserId();
-        if (userId == Guid.Empty || string.IsNullOrWhiteSpace(signalJson)) return;
+        if (string.IsNullOrWhiteSpace(signalJson)) return;
 
-        var peerIds = await _dbContext.ConversationMembers
-            .Where(m => m.ConversationId == conversationId && m.LeftAt == null && m.UserId != userId)
-            .Select(m => m.UserId)
-            .ToListAsync();
-
+        var peerIds = await GetAuthorizedPeerIdsAsync(conversationId, userId);
         if (peerIds.Count > 0)
         {
             await Clients.Groups(peerIds.Select(GetUserGroupName).ToList()).SendAsync("ReceiveWebRtcSignal", new

@@ -54,9 +54,11 @@
                 body: new URLSearchParams({ friendId: friendId }).toString()
             });
 
-            if (!res.ok) throw new Error('HTTP ' + res.status);
-
-            const json = await res.json();
+            const contentType = res.headers.get('content-type') || '';
+            const json = contentType.includes('application/json') ? await res.json() : null;
+            if (!res.ok || !json) {
+                throw new Error((json && json.message) || ('HTTP ' + res.status));
+            }
 
             // Hỗ trợ 2 kiểu response từ server:
             //   { success, redirectUrl }   — theo convention cũ

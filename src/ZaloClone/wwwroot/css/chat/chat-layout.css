@@ -354,6 +354,13 @@ body.chat-body {
   display: flex;
   align-items: center;
   gap: 12px;
+  min-width: 0;
+  flex: 1;
+}
+
+.chat-header .user-meta .name-status {
+  min-width: 0;
+  flex: 1;
 }
 
 .chat-header .user-meta .avatar-chat {
@@ -468,6 +475,8 @@ body.chat-body {
 .msg-bubble-wrap {
   display: flex;
   flex-direction: column;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .msg-row.incoming .msg-bubble-wrap {
@@ -490,6 +499,9 @@ body.chat-body {
   font-size: 0.92rem;
   line-height: 1.45;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  max-width: 100%;
 }
 
 .msg-row.incoming .msg-bubble {
@@ -807,6 +819,21 @@ body.chat-body {
 @media (max-width: 1100px) {
   .directory-panel {
     display: none;
+  }
+  .directory-panel.show-drawer {
+    display: flex;
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: 300px;
+    max-width: 85vw;
+    z-index: 1050;
+    background: #ffffff;
+    box-shadow: -4px 0 20px rgba(0, 0, 0, 0.15);
+  }
+  .directory-panel.show-drawer #btnCloseDirectory {
+    display: inline-flex !important;
   }
 }
 

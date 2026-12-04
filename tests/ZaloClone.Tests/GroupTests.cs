@@ -200,4 +200,37 @@ public class GroupTests(ZaloAppFactory factory)
 
         Assert.Contains("\"success\":false", body);
     }
+
+    [Fact(DisplayName = "GRP-09 Trưởng nhóm không thể tự xóa chính mình bằng RemoveMember")]
+    public async Task RemoveMember_OwnerCannotRemoveSelf()
+    {
+        var (owner, m1, m2, _) = await FourFriendsAsync();
+        var ownerClient = await LoginAsync(factory, owner.Email);
+        var (_, groupId) = await CreateGroupAsync(ownerClient, m1.Id, m2.Id);
+
+        var response = await PostJsonWithTokenAsync(ownerClient, "/Group/RemoveMember", new { groupId, memberId = owner.Id });
+        var body = await response.Content.ReadAsStringAsync();
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Contains("\"success\":false", body);
+        await factory.WithDbAsync(async db =>
+        {
+            var ownerMember = await db.ConversationMembers.SingleAsync(m => m.ConversationId == groupId && m.UserId == owner.Id);
+            Assert.Null(ownerMember.LeftAt);
+        });
+    }
+
+    [Fact(DisplayName = "GRP-10 Người ngoài nhóm bị từ chối khi gọi FriendsToInvite với groupId của nhóm")]
+    public async Task FriendsToInvite_NonMember_Rejected()
+    {
+        var (owner, m1, m2, outsider) = await FourFriendsAsync();
+        var ownerClient = await LoginAsync(factory, owner.Email);
+        var (_, groupId) = await CreateGroupAsync(ownerClient, m1.Id, m2.Id);
+        var outsiderClient = await LoginAsync(factory, outsider.Email);
+
+        var response = await outsiderClient.GetAsync($"/Group/FriendsToInvite?groupId={groupId}");
+        var body = await response.Content.ReadAsStringAsync();
+
+        Assert.Contains("\"success\":false", body);
+    }
 }

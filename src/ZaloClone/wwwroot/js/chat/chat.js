@@ -203,9 +203,16 @@ document.addEventListener("DOMContentLoaded", function () {
         .withUrl("/chathub")
         .withAutomaticReconnect([0, 2000, 5000, 10000])
         .build();
+    window.chetasChatConnection = connection;
+
+    connection.on("ForceLogout", function (data) {
+        alert((data && data.reason) || "Phiên đăng nhập của bạn đã hết hiệu lực.");
+        window.location.replace("/Account/Login?expired=true");
+    });
 
     // Nhận tin nhắn mới tức thời từ Server
     connection.on("ReceiveMessage", function (msg) {
+        const isSystemMessage = msg.messageType === "System";
         if (msg.conversationId === activeConvId && chatStream) {
             if (msg.id && document.querySelector(`.msg-row[data-message-id="${msg.id}"]`)) {
                 return;
@@ -213,7 +220,7 @@ document.addEventListener("DOMContentLoaded", function () {
             const emptyHint = chatStream.querySelector(".text-center.text-muted");
             if (emptyHint) emptyHint.remove();
 
-            const isSelf = msg.senderId === currentUserId;
+            const isSelf = !isSystemMessage && msg.senderId === currentUserId;
             const row = buildMessageRow({
                 id: msg.id,
                 senderName: msg.senderName,
@@ -241,14 +248,14 @@ document.addEventListener("DOMContentLoaded", function () {
             if (typingIndicator) {
                 typingIndicator.classList.add("d-none");
             }
-            if (!isSelf && connection.state === signalR.HubConnectionState.Connected && msg.id) {
+            if (!isSelf && !document.hidden && connection.state === signalR.HubConnectionState.Connected && msg.id) {
                 connection.invoke("MarkAsRead", activeConvId, msg.id).catch(() => {});
             }
 
             if (msg.fileUrl) {
                 refreshAttachments(activeConvId);
             }
-        } else if (msg.senderId !== currentUserId) {
+        } else if (!isSystemMessage && msg.senderId !== currentUserId) {
             // Tăng badge chưa đọc ở Cột 2 nếu đang mở hội thoại khác
             const convElement = document.querySelector(`.conv-item[data-id="${msg.conversationId}"]`);
             if (convElement) {
@@ -268,7 +275,7 @@ document.addEventListener("DOMContentLoaded", function () {
             const previewEl = convElement.querySelector(".conv-preview");
             const timeEl = convElement.querySelector(".conv-time");
             if (previewEl) {
-                const prefix = msg.senderId === currentUserId ? "Bạn: " : "";
+                const prefix = (!isSystemMessage && msg.senderId === currentUserId) ? "Bạn: " : "";
                 previewEl.textContent = prefix + msg.content;
             }
             if (timeEl) {
@@ -288,7 +295,18 @@ document.addEventListener("DOMContentLoaded", function () {
     });
     // Nhận sự kiện Thu hồi tin nhắn real-time từ Server
     connection.on("MessageRecalled", function (data) {
+        if (!data || !data.messageId) return;
+
+        if (data.conversationId && data.isLastMessage) {
+            const convElement = document.querySelector(`.conv-item[data-id="${data.conversationId}"]`);
+            const previewEl = convElement ? convElement.querySelector(".conv-preview") : null;
+            if (previewEl) {
+                previewEl.textContent = "Tin nhắn đã được thu hồi";
+            }
+        }
+
         if (data.conversationId && data.conversationId !== activeConvId) return;
+
         const row = document.querySelector(`.msg-row[data-message-id="${data.messageId}"]`);
         if (row) {
             const bubble = row.querySelector(".msg-bubble");
@@ -297,6 +315,11 @@ document.addEventListener("DOMContentLoaded", function () {
             }
             row.querySelectorAll(".btn-recall-msg, .btn-reply-msg, .btn-pin-msg, .pin-badge").forEach(el => el.remove());
         }
+
+        document.querySelectorAll(`.reply-quote-box[data-reply-target="${data.messageId}"] > div:last-child`).forEach(el => {
+            el.textContent = "Tin nhắn đã được thu hồi";
+        });
+
         if (currentPinnedMessageId === data.messageId) {
             updatePinnedBanner(null);
         }
@@ -352,7 +375,7 @@ document.addEventListener("DOMContentLoaded", function () {
         if (headerStatus && headerStatus.dataset.otherUserId === data.userId) {
             headerStatus.classList.toggle("offline", !data.isOnline);
             const label = headerStatus.querySelector("span:last-child");
-            if (label) label.textContent = data.isOnline ? "Online" : "Offline";
+            if (label) label.textContent = data.isOnline ? "Trực tuyến" : "Ngoại tuyến";
         }
     });
 
@@ -507,7 +530,7 @@ document.addEventListener("DOMContentLoaded", function () {
         const fragment = document.createDocumentFragment();
         olderMessages.forEach(msg => {
             if (msg.id && document.querySelector(`.msg-row[data-message-id="${msg.id}"]`)) return;
-            const isRecalled = msg.messageType === "Recalled" || msg.content === "Tin nhắn đã được thu hồi";
+            const isRecalled = Boolean(msg.isRecalled) || msg.messageType === "Recalled";
             const attInfo = extractMessageAttachmentInfo(msg);
 
             fragment.appendChild(buildMessageRow({
@@ -544,7 +567,7 @@ document.addEventListener("DOMContentLoaded", function () {
         let pinnedMsg = null;
 
         messages.forEach(msg => {
-            const isRecalled = msg.messageType === "Recalled" || msg.content === "Tin nhắn đã được thu hồi";
+            const isRecalled = Boolean(msg.isRecalled) || msg.messageType === "Recalled";
             const attInfo = extractMessageAttachmentInfo(msg);
 
             if (msg.isPinned && !isRecalled) {
@@ -715,7 +738,16 @@ document.addEventListener("DOMContentLoaded", function () {
         bootstrap.Modal.getOrCreateInstance(modal).show();
     }
     function buildMessageRow(msg) {
-        const initials = msg.senderName ? msg.senderName.split(" ").map(n => n[0]).slice(-2).join("") : "U";
+        if (msg.messageType === "System" && !msg.isRecalled) {
+            const sysRow = document.createElement("div");
+            sysRow.className = "msg-row justify-content-center align-self-center my-1";
+            if (msg.id) sysRow.dataset.messageId = msg.id;
+            sysRow.innerHTML = `<div class="px-3 py-1 rounded-pill bg-light border text-muted small">${escapeHtml(msg.content || "")}</div>`;
+            return sysRow;
+        }
+
+        const rawInitials = msg.senderName ? msg.senderName.split(" ").map(n => n[0]).slice(-2).join("") : "U";
+        const initials = escapeHtml(rawInitials);
         let bubbleContent = escapeHtml(msg.content);
 
         if (msg.isRecalled) {
@@ -858,9 +890,6 @@ document.addEventListener("DOMContentLoaded", function () {
         if (btnSend) btnSend.disabled = true;
 
         const replyId = replyingTo ? replyingTo.id : null;
-        inputMessage.value = "";
-        clearReplyState();
-        inputMessage.focus();
 
         try {
             const res = await fetch("/Chat/SendMessage", {
@@ -872,12 +901,17 @@ document.addEventListener("DOMContentLoaded", function () {
                     replyToId: replyId
                 })
             });
-            const data = await res.json();
-            if (!data.success) {
-                alert(data.message || "Không thể gửi tin nhắn!");
+            const data = await res.json().catch(() => null);
+            if (!res.ok || !data || !data.success) {
+                alert((data && data.message) || "Không thể gửi tin nhắn!");
+                return;
             }
+            inputMessage.value = "";
+            clearReplyState();
+            inputMessage.focus();
         } catch (err) {
             console.error("Lỗi khi gửi tin nhắn:", err);
+            alert("Không thể kết nối máy chủ khi gửi tin nhắn.");
         } finally {
             isSendingMessage = false;
             if (btnSend) btnSend.disabled = false;
@@ -926,7 +960,7 @@ document.addEventListener("DOMContentLoaded", function () {
             const isDoc = fileExts.includes(ext);
 
             if (!isImage && !isDoc) {
-                alert("Định dạng không hỗ trợ! Chỉ chấp nhận ảnh (.jpg, .png, .webp) hoặc file (.pdf, .docx, .xlsx, .pptx, .zip, .txt).");
+                alert("Định dạng không hỗ trợ! Chỉ chấp nhận ảnh (.jpg, .jpeg, .png, .gif, .webp) hoặc file (.pdf, .docx, .xlsx, .pptx, .zip, .txt).");
                 this.value = "";
                 return;
             }
@@ -966,16 +1000,19 @@ document.addEventListener("DOMContentLoaded", function () {
         });
     }
 
-    // 4. CHUYỂN ĐỔI HỘI THOẠI MƯỢT MÀ KHI CLICK Ở CỘT 2
-    document.querySelectorAll(".conv-item").forEach(item => {
-        item.addEventListener("click", async function (e) {
+    // 4. CHUYỂN ĐỔI HỘI THOẠI MƯỢT MÀ KHI CLICK Ở CỘT 2 (Event Delegation để hỗ trợ nhóm mới tạo)
+    const convScrollContainer = document.querySelector(".conv-scroll-container");
+    if (convScrollContainer) {
+        convScrollContainer.addEventListener("click", async function (e) {
+            const item = e.target.closest(".conv-item");
+            if (!item) return;
             e.preventDefault();
-            const targetId = this.dataset.id;
-            if (targetId === activeConvId) return;
+            const targetId = item.dataset.id;
+            if (!targetId || targetId === activeConvId) return;
 
             document.querySelectorAll(".conv-item").forEach(el => el.classList.remove("active"));
-            this.classList.add("active");
-            const unreadBadge = this.querySelector(".unread-badge");
+            item.classList.add("active");
+            const unreadBadge = item.querySelector(".unread-badge");
             if (unreadBadge) {
                 unreadBadge.dataset.unread = "0";
                 unreadBadge.textContent = "0";
@@ -993,18 +1030,37 @@ document.addEventListener("DOMContentLoaded", function () {
                 const res = await fetch(`/Home/GetConversationData?conversationId=${targetId}`);
                 const data = await res.json();
                 if (data.success) {
-                    renderConversation(data, this);
+                    renderConversation(data, item);
                 }
             } catch (err) {
                 console.error("Lỗi khi tải cuộc trò chuyện:", err);
             }
         });
-    });
+    }
+
+    const directoryPanel = document.getElementById("directoryPanel");
+    const btnToggleDirectory = document.getElementById("btnToggleDirectory");
+    const btnCloseDirectory = document.getElementById("btnCloseDirectory");
+    if (btnToggleDirectory && directoryPanel) {
+        btnToggleDirectory.addEventListener("click", function () {
+            if (window.innerWidth <= 1100) {
+                directoryPanel.classList.toggle("show-drawer");
+            } else {
+                directoryPanel.classList.toggle("d-none");
+            }
+        });
+    }
+    if (btnCloseDirectory && directoryPanel) {
+        btnCloseDirectory.addEventListener("click", function () {
+            directoryPanel.classList.remove("show-drawer");
+        });
+    }
 
     function renderConversation(data, convItem) {
-        const convName = convItem.querySelector(".conv-name").textContent;
+        const convName = convItem.querySelector(".conv-name")?.textContent || "";
+        const resolvedHeaderName = data.partnerAlias || convName;
         const chatHeaderName = document.getElementById("chatHeaderName");
-        if (chatHeaderName) chatHeaderName.textContent = convName;
+        if (chatHeaderName) chatHeaderName.textContent = resolvedHeaderName;
 
         const chatHeaderAvatar = document.getElementById("chatHeaderAvatar");
         const convAvatarEl = convItem.querySelector(".conv-avatar");
@@ -1017,7 +1073,32 @@ document.addEventListener("DOMContentLoaded", function () {
             chatHeaderStatus.dataset.otherUserId = data.otherUserId || "";
             chatHeaderStatus.classList.toggle("offline", !data.isOnline);
             const label = chatHeaderStatus.querySelector("span:last-child");
-            if (label) label.textContent = data.isOnline ? "Online" : "Offline";
+            if (label) label.textContent = data.isOnline ? "Trực tuyến" : "Ngoại tuyến";
+        }
+
+        const btnCallEl = document.getElementById("btnStartCall");
+        if (btnCallEl) btnCallEl.classList.toggle("d-none", !!data.isGroup);
+
+        const btnEditNickname = document.getElementById("btnEditNickname");
+        const isDirect = !data.isGroup && !!data.otherUserId;
+        if (btnEditNickname) btnEditNickname.classList.toggle("d-none", !isDirect);
+
+        const nicknameTargetUserId = document.getElementById("nicknameTargetUserId");
+        const nicknameReturnConvId = document.getElementById("nicknameReturnConvId");
+        const nicknamePartnerName = document.getElementById("nicknamePartnerName");
+        const nicknameInput = document.getElementById("nicknameInput");
+        const nicknamePartnerAvatar = document.getElementById("nicknamePartnerAvatar");
+        if (isDirect) {
+            const partnerName = data.partnerDisplayName || convName;
+            if (nicknameTargetUserId) nicknameTargetUserId.value = data.otherUserId;
+            if (nicknameReturnConvId) nicknameReturnConvId.value = activeConvId;
+            if (nicknamePartnerName) nicknamePartnerName.textContent = partnerName;
+            if (nicknameInput) nicknameInput.value = data.partnerAlias || partnerName;
+            if (nicknamePartnerAvatar) {
+                nicknamePartnerAvatar.innerHTML = data.partnerAvatarUrl
+                    ? `<img src="${escapeHtml(data.partnerAvatarUrl)}" alt="${escapeHtml(partnerName)}" style="width:100%;height:100%;object-fit:cover;" />`
+                    : escapeHtml(partnerName ? partnerName.charAt(0).toUpperCase() : "C");
+            }
         }
 
         // Gọi API /Chat/Messages để lấy đầy đủ trạng thái Reply, Pin, Recall, Ảnh/File
@@ -1035,7 +1116,8 @@ document.addEventListener("DOMContentLoaded", function () {
         if (memberList && data.members) {
             if (memberCount) memberCount.textContent = data.members.length;
             memberList.innerHTML = data.members.map(m => {
-                const initials = m.displayName ? m.displayName.split(" ").map(n => n[0]).slice(-2).join("") : "U";
+                const rawInitials = m.displayName ? m.displayName.split(" ").map(n => n[0]).slice(-2).join("") : "U";
+                const initials = escapeHtml(rawInitials);
                 const avatarHtml = m.avatarUrl
                     ? `<img src="${escapeHtml(m.avatarUrl)}" alt="${escapeHtml(m.displayName)}" class="avatar-img" />`
                     : initials;
@@ -1204,6 +1286,10 @@ document.addEventListener("DOMContentLoaded", function () {
             const formData = new FormData();
             formData.append("Title", title);
             checkedFriendIds.forEach(id => formData.append("MemberIds", id));
+            const newGroupAvatar = document.getElementById("newGroupAvatar");
+            if (newGroupAvatar && newGroupAvatar.files && newGroupAvatar.files.length > 0) {
+                formData.append("Avatar", newGroupAvatar.files[0]);
+            }
 
             showCreateGroupError("");
             this.dataset.loading = "1";
@@ -1533,6 +1619,9 @@ document.addEventListener("DOMContentLoaded", function () {
                     <div class="conv-preview mb-1">${escapeHtml(data.lastMessage || "Bạn đã được thêm vào nhóm")}</div>
                     <span class="unread-badge" data-unread="1">1</span>
                 </div>
+                <div class="conv-tags">
+                    <span class="conv-tag tag-primary">Nhóm</span>
+                </div>
             </div>
         `;
         container.insertBefore(item, container.firstChild);
@@ -1648,7 +1737,7 @@ document.addEventListener("DOMContentLoaded", function () {
 
     if (btnStartCall) {
         btnStartCall.addEventListener("click", async function () {
-            if (!activeConvId) return;
+            if (!activeConvId || btnStartCall.classList.contains("d-none")) return;
             if (connection.state !== signalR.HubConnectionState.Connected) {
                 alert("Chưa kết nối tới máy chủ SignalR.");
                 return;
@@ -1667,7 +1756,7 @@ document.addEventListener("DOMContentLoaded", function () {
     }
 
     connection.on("IncomingCall", function (data) {
-        if (peerConnection) return; // Đang bận
+        if (peerConnection || callConvId) return; // Đang bận hoặc đang đổ chuông
         callConvId = data.conversationId;
         incomingCallerId = data.callerId;
         showCallUi(data.callerName || "Cuộc gọi đến", "Cuộc gọi thoại đến...", true);
@@ -1729,8 +1818,10 @@ document.addEventListener("DOMContentLoaded", function () {
         cleanupCall();
     });
 
-    connection.on("CallEnded", function () {
-        cleanupCall();
+    connection.on("CallEnded", function (data) {
+        if (!data || !callConvId || data.conversationId === callConvId) {
+            cleanupCall();
+        }
     });
 
     connection.on("ReceiveWebRtcSignal", async function (data) {
@@ -1751,9 +1842,12 @@ document.addEventListener("DOMContentLoaded", function () {
     });
 
     function escapeHtml(str) {
-        if (!str) return "";
-        const div = document.createElement("div");
-        div.textContent = str;
-        return div.innerHTML;
+        if (str === null || str === undefined) return "";
+        return String(str)
+            .replace(/&/g, "&amp;")
+            .replace(/</g, "&lt;")
+            .replace(/>/g, "&gt;")
+            .replace(/"/g, "&quot;")
+            .replace(/'/g, "&#39;");
     }
 });

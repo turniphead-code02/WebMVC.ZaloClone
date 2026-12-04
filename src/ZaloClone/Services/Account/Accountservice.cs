@@ -82,8 +82,6 @@ public class AccountService : IAccountService
 
     public async Task<ApiResponse<User>> RegisterAsync(RegisterViewModel model)
     {
-        await _db.Database.MigrateAsync();
-
         var email = model.Email.Trim().ToLowerInvariant();
         var displayName = model.DisplayName.Trim();
         if (string.IsNullOrEmpty(displayName))
@@ -185,8 +183,6 @@ public class AccountService : IAccountService
 
     public async Task<ApiResponse<User>> ValidateLoginAsync(LoginViewModel model)
     {
-        await _db.Database.MigrateAsync();
-
         var input = model.EmailOrPhone.Trim();
         User? user;
 
@@ -243,8 +239,6 @@ public class AccountService : IAccountService
 
     public async Task<ApiResponse<string>> GenerateForgotPasswordOtpAsync(string emailOrPhone)
     {
-        await _db.Database.MigrateAsync();
-
         var input = emailOrPhone.Trim();
         User? user;
 
@@ -263,6 +257,11 @@ public class AccountService : IAccountService
         if (user == null)
         {
             return ApiResponse<string>.Fail("Không tìm thấy tài khoản nào khớp với Email hoặc Số điện thoại vừa nhập.");
+        }
+
+        if (user.IsLocked)
+        {
+            return ApiResponse<string>.Fail("Tài khoản này đang bị khóa, không thể đặt lại mật khẩu.");
         }
 
         var emailKey = user.Email.ToLowerInvariant();
@@ -295,7 +294,7 @@ public class AccountService : IAccountService
                              + $"<p>Mã OTP đặt lại mật khẩu của bạn là: <strong style='font-size:20px;color:#0068ff;'>{otp}</strong></p>"
                              + "<p>Mã có hiệu lực trong <strong>10 phút</strong>. Nếu bạn không yêu cầu thao tác này, vui lòng bỏ qua email.</p>";
 
-                var sentViaSmtp = await _emailSender.SendEmailAsync(user.Email, subject, htmlBody, containsSensitiveSecret: false);
+                var sentViaSmtp = await _emailSender.SendEmailAsync(user.Email, subject, htmlBody, containsSensitiveSecret: true);
                 if (sentViaSmtp)
                 {
                     return ApiResponse<string>.Ok(user.Email, $"Mã xác thực OTP đã được gửi đến email {user.Email} (Hiệu lực 10 phút).");
@@ -364,10 +363,10 @@ public class AccountService : IAccountService
             return ApiResponse.Fail($"Mã xác thực OTP không chính xác. Bạn còn {_maxOtpAttempts - currentAttempts} lần thử.");
         }
 
-        var user = await _db.Users.FirstOrDefaultAsync(u => !u.IsDeleted && u.Email.ToLower() == email);
+        var user = await _db.Users.FirstOrDefaultAsync(u => !u.IsDeleted && !u.IsLocked && u.Email.ToLower() == email);
         if (user == null)
         {
-            return ApiResponse.Fail("Không tìm thấy tài khoản.");
+            return ApiResponse.Fail("Không tìm thấy tài khoản hoặc tài khoản đang bị khóa.");
         }
 
         var (isPwdValid, pwdError) = PasswordPolicy.Validate(model.NewPassword);
@@ -407,14 +406,31 @@ public class AccountService : IAccountService
             return null;
         }
 
+        bool isOwnProfile = targetUserId == currentUserId;
+        if (!isOwnProfile)
+        {
+            if (user.IsLocked)
+            {
+                return null;
+            }
+
+            var isBlocked = await _db.UserBlocks.AsNoTracking().AnyAsync(b =>
+                (b.BlockerId == currentUserId && b.BlockedId == targetUserId) ||
+                (b.BlockerId == targetUserId && b.BlockedId == currentUserId));
+            if (isBlocked)
+            {
+                return null;
+            }
+        }
+
         return new ProfileViewModel
         {
             Id = user.Id,
-            IsOwnProfile = targetUserId == currentUserId,
-            Email = user.Email,
-            PhoneNumber = user.PhoneNumber,
+            IsOwnProfile = isOwnProfile,
+            Email = isOwnProfile ? user.Email : string.Empty,
+            PhoneNumber = isOwnProfile ? user.PhoneNumber : null,
             DisplayName = user.DisplayName,
-            DateOfBirth = await GetBirthDateAsync(user.Id),
+            DateOfBirth = isOwnProfile ? await GetBirthDateAsync(user.Id) : null,
             AvatarUrl = user.AvatarUrl,
             CoverUrl = GetCoverUrl(user.Id),
             Bio = user.Bio,
@@ -437,6 +453,17 @@ public class AccountService : IAccountService
             return ApiResponse<User>.Fail("Tên hiển thị không được để trống.");
         }
 
+        if (name.Length > 100)
+        {
+            return ApiResponse<User>.Fail("Tên hiển thị không được vượt quá 100 ký tự.");
+        }
+
+        var trimmedBio = string.IsNullOrWhiteSpace(model.Bio) ? null : model.Bio.Trim();
+        if (trimmedBio != null && trimmedBio.Length > 255)
+        {
+            return ApiResponse<User>.Fail("Tiểu sử không được vượt quá 255 ký tự.");
+        }
+
         string? phone = null;
         if (!string.IsNullOrWhiteSpace(model.PhoneNumber))
         {
@@ -455,13 +482,17 @@ public class AccountService : IAccountService
 
         user.DisplayName = name;
         user.PhoneNumber = phone;
-        user.Bio = string.IsNullOrWhiteSpace(model.Bio) ? null : model.Bio.Trim();
+        user.Bio = trimmedBio;
         user.UpdatedAt = DateTimeOffset.UtcNow;
         await _db.SaveChangesAsync();
 
         if (model.DateOfBirth.HasValue)
         {
             await SaveBirthDateAsync(user.Id, model.DateOfBirth.Value);
+        }
+        else
+        {
+            DeleteBirthDate(user.Id);
         }
 
         return ApiResponse<User>.Ok(user, "Đã lưu cập nhật thông tin cá nhân!");
@@ -484,21 +515,28 @@ public class AccountService : IAccountService
             return ApiResponse<User>.Fail("Dung lượng ảnh đại diện tối đa 5 MB.");
         }
 
+        var ext = Path.GetExtension(avatarFile.FileName).ToLowerInvariant();
+        if (!await HasValidImageMagicBytesAsync(avatarFile, ext))
+        {
+            return ApiResponse<User>.Fail("Nội dung tệp không khớp với định dạng ảnh hợp lệ.");
+        }
+
         var user = await _db.Users.FirstOrDefaultAsync(u => u.Id == userId && !u.IsDeleted);
         if (user == null)
         {
             return ApiResponse<User>.Fail("Không tìm thấy tài khoản.");
         }
 
-        if (!string.IsNullOrWhiteSpace(user.AvatarUrl) && user.AvatarUrl.StartsWith("/uploads/avatars/"))
-        {
-            await _fileStorageService.DeleteFileAsync(user.AvatarUrl.TrimStart('/'));
-        }
-
+        var oldAvatarUrl = user.AvatarUrl;
         var key = await _fileStorageService.SaveFileAsync(avatarFile, "avatars");
         user.AvatarUrl = _fileStorageService.GetRelativeUrl(key);
         user.UpdatedAt = DateTimeOffset.UtcNow;
         await _db.SaveChangesAsync();
+
+        if (!string.IsNullOrWhiteSpace(oldAvatarUrl) && oldAvatarUrl.StartsWith("/uploads/avatars/"))
+        {
+            await _fileStorageService.DeleteFileAsync(oldAvatarUrl.TrimStart('/'));
+        }
 
         return ApiResponse<User>.Ok(user, "Cập nhật ảnh đại diện thành công!");
     }
@@ -541,11 +579,30 @@ public class AccountService : IAccountService
             return ApiResponse<string>.Fail("Dung lượng ảnh bìa tối đa 5 MB.");
         }
 
-        await DeleteCoverAsync(userId);
+        if (!await HasValidImageMagicBytesAsync(coverFile, ext))
+        {
+            return ApiResponse<string>.Fail("Nội dung tệp không khớp với định dạng ảnh hợp lệ.");
+        }
+
+        var userExists = await _db.Users.AsNoTracking().AnyAsync(u => u.Id == userId && !u.IsDeleted);
+        if (!userExists)
+        {
+            return ApiResponse<string>.Fail("Không tìm thấy tài khoản.");
+        }
 
         var coverDir = GetCoverDirectory();
         var fileName = $"cover_{userId:N}{ext}";
         var fullPath = Path.Combine(coverDir, fileName);
+
+        foreach (var existingExt in _allowedExtensions)
+        {
+            if (existingExt == ext) continue;
+            var oldPath = Path.Combine(coverDir, $"cover_{userId:N}{existingExt}");
+            if (File.Exists(oldPath))
+            {
+                File.Delete(oldPath);
+            }
+        }
 
         await using (var stream = new FileStream(fullPath, FileMode.Create))
         {
@@ -696,24 +753,72 @@ public class AccountService : IAccountService
         return null;
     }
 
-    private async Task SaveBirthDateAsync(Guid userId, DateTime birthDate)
+    private string GetPrivateProfilesDirectory()
+    {
+        var dir = Path.Combine(_env.ContentRootPath, "App_Data", "profiles");
+        Directory.CreateDirectory(dir);
+        return dir;
+    }
+
+    private string? GetLegacyPublicProfilePath(string fileName)
     {
         var webRoot = _env.WebRootPath ?? Path.Combine(Directory.GetCurrentDirectory(), "wwwroot");
-        var dir = Path.Combine(webRoot, "uploads", "profiles");
-        if (!Directory.Exists(dir))
-        {
-            Directory.CreateDirectory(dir);
-        }
+        var path = Path.Combine(webRoot, "uploads", "profiles", fileName);
+        return File.Exists(path) ? path : null;
+    }
 
+    private static async Task<bool> HasValidImageMagicBytesAsync(IFormFile file, string ext)
+    {
+        var header = new byte[12];
+        await using var stream = file.OpenReadStream();
+        var read = await stream.ReadAsync(header.AsMemory(0, header.Length));
+        return ext switch
+        {
+            ".jpg" or ".jpeg" => read >= 3 && header[0] == 0xFF && header[1] == 0xD8 && header[2] == 0xFF,
+            ".png" => read >= 4 && header[0] == 0x89 && header[1] == 0x50 && header[2] == 0x4E && header[3] == 0x47,
+            ".webp" => read >= 12
+                && header[0] == 0x52 && header[1] == 0x49 && header[2] == 0x46 && header[3] == 0x46
+                && header[8] == 0x57 && header[9] == 0x45 && header[10] == 0x42 && header[11] == 0x50,
+            _ => false
+        };
+    }
+
+    private async Task SaveBirthDateAsync(Guid userId, DateTime birthDate)
+    {
+        var dir = GetPrivateProfilesDirectory();
         var path = Path.Combine(dir, $"dob_{userId:N}.json");
         await File.WriteAllTextAsync(path, JsonSerializer.Serialize(new { DateOfBirth = birthDate.ToString("yyyy-MM-dd") }));
+
+        var legacyPath = GetLegacyPublicProfilePath($"dob_{userId:N}.json");
+        if (legacyPath != null)
+        {
+            try { File.Delete(legacyPath); } catch { }
+        }
+    }
+
+    private void DeleteBirthDate(Guid userId)
+    {
+        var path = Path.Combine(GetPrivateProfilesDirectory(), $"dob_{userId:N}.json");
+        if (File.Exists(path))
+        {
+            try { File.Delete(path); } catch { }
+        }
+
+        var legacyPath = GetLegacyPublicProfilePath($"dob_{userId:N}.json");
+        if (legacyPath != null)
+        {
+            try { File.Delete(legacyPath); } catch { }
+        }
     }
 
     private async Task<DateTime?> GetBirthDateAsync(Guid userId)
     {
-        var webRoot = _env.WebRootPath ?? Path.Combine(Directory.GetCurrentDirectory(), "wwwroot");
-        var path = Path.Combine(webRoot, "uploads", "profiles", $"dob_{userId:N}.json");
+        var path = Path.Combine(GetPrivateProfilesDirectory(), $"dob_{userId:N}.json");
         if (!File.Exists(path))
+        {
+            path = GetLegacyPublicProfilePath($"dob_{userId:N}.json") ?? string.Empty;
+        }
+        if (string.IsNullOrEmpty(path) || !File.Exists(path))
         {
             return null;
         }
@@ -759,11 +864,14 @@ public class RegisterViewModel
 {
     [Required(ErrorMessage = "Vui lòng nhập Email.")]
     [EmailAddress(ErrorMessage = "Email không hợp lệ.")]
+    [MaxLength(150, ErrorMessage = "Email tối đa 150 ký tự.")]
     public string Email { get; set; } = string.Empty;
 
+    [MaxLength(20, ErrorMessage = "Số điện thoại tối đa 20 ký tự.")]
     public string? PhoneNumber { get; set; }
 
     [Required(ErrorMessage = "Vui lòng nhập tên hiển thị.")]
+    [MaxLength(100, ErrorMessage = "Tên hiển thị tối đa 100 ký tự.")]
     public string DisplayName { get; set; } = string.Empty;
 
     [Required(ErrorMessage = "Vui lòng chọn ngày sinh.")]
@@ -833,7 +941,10 @@ public class ProfileViewModel
     public Guid Id { get; set; }
     public bool IsOwnProfile { get; set; } = true;
     public string Email { get; set; } = string.Empty;
+    [MaxLength(20, ErrorMessage = "Số điện thoại tối đa 20 ký tự.")]
     public string? PhoneNumber { get; set; }
+    [Required(ErrorMessage = "Tên hiển thị không được để trống.")]
+    [MaxLength(100, ErrorMessage = "Tên hiển thị tối đa 100 ký tự.")]
     public string DisplayName { get; set; } = string.Empty;
 
     [DataType(DataType.Date)]
@@ -841,6 +952,7 @@ public class ProfileViewModel
 
     public string? AvatarUrl { get; set; }
     public string? CoverUrl { get; set; }
+    [MaxLength(255, ErrorMessage = "Tiểu sử tối đa 255 ký tự.")]
     public string? Bio { get; set; }
     public string Role { get; set; } = "User";
     public DateTimeOffset CreatedAt { get; set; }

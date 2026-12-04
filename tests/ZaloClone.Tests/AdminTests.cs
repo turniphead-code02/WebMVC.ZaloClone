@@ -109,4 +109,64 @@ public class AdminTests(ZaloAppFactory factory)
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Contains("Nhóm Đồ Án Zalo Clone", html);
     }
+
+    [Fact(DisplayName = "ADM-07 Nhóm đã giải tán hiển thị đúng trạng thái Không hoạt động ở ManageGroups")]
+    public async Task Admin_ManageGroups_DisbandedGroup_AppearsInactive()
+    {
+        var a = await CreateUserAsync(factory);
+        var b = await CreateUserAsync(factory);
+        var c = await CreateUserAsync(factory);
+        await MakeFriendsAsync(factory, a.Id, b.Id);
+        await MakeFriendsAsync(factory, a.Id, c.Id);
+        var ownerClient = await LoginAsync(factory, a.Email);
+        var groupTitle = $"Nhóm Giải Tán {Guid.NewGuid():N}";
+        var createResp = await PostFormWithTokenAsync(ownerClient, "/Group/Create", new[]
+        {
+            new KeyValuePair<string, string>("Title", groupTitle),
+            new KeyValuePair<string, string>("MemberIds", b.Id.ToString()),
+            new KeyValuePair<string, string>("MemberIds", c.Id.ToString())
+        });
+        var createdJson = System.Text.Json.JsonDocument.Parse(await createResp.Content.ReadAsStringAsync()).RootElement;
+        var groupId = createdJson.GetProperty("data").GetProperty("id").GetGuid();
+
+        await PostJsonWithTokenAsync(ownerClient, "/Group/Disband", new { groupId });
+
+        var adminClient = await LoginAsync(factory, AdminEmail);
+        var inactiveResp = await adminClient.GetAsync($"/Admin/ManageGroups?searchGroup={Uri.EscapeDataString(groupTitle)}&groupStatusFilter=Inactive");
+        var html = WebUtility.HtmlDecode(await inactiveResp.Content.ReadAsStringAsync());
+
+        Assert.Equal(HttpStatusCode.OK, inactiveResp.StatusCode);
+        Assert.Contains(groupTitle, html);
+        Assert.Contains("Không hoạt động", html);
+    }
+
+    [Fact(DisplayName = "ADM-08 Khôi phục user trùng email đang hoạt động không bị lỗi 500")]
+    public async Task Admin_ToggleDelete_RestoreWithDuplicateEmail_DoesNotCrash500()
+    {
+        var victim = await CreateUserAsync(factory);
+        var adminClient = await LoginAsync(factory, AdminEmail);
+
+        await AdminPostAsync(adminClient, "ToggleDelete", victim.Id);
+
+        // Tạo một tài khoản mới dùng lại đúng email của user vừa xóa mềm
+        await factory.WithDbAsync(async db =>
+        {
+            db.Users.Add(new ZaloClone.Models.Entities.User
+            {
+                Id = Guid.NewGuid(),
+                Email = victim.Email,
+                DisplayName = "Người Dùng Mới Trùng Email",
+                PasswordHash = "hash",
+                SecurityStamp = Guid.NewGuid(),
+                Role = "User"
+            });
+            await db.SaveChangesAsync();
+        });
+
+        var restoreResp = await AdminPostAsync(adminClient, "ToggleDelete", victim.Id);
+
+        Assert.Equal(HttpStatusCode.Redirect, restoreResp.StatusCode);
+        await factory.WithDbAsync(async db =>
+            Assert.True((await db.Users.SingleAsync(u => u.Id == victim.Id)).IsDeleted));
+    }
 }

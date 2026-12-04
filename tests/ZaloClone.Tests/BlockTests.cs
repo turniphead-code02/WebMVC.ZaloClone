@@ -105,4 +105,39 @@ public class BlockTests(ZaloAppFactory factory)
 
         Assert.False(ok);
     }
+
+    [Fact(DisplayName = "BLK-06 Bỏ chặn giúp xóa trạng thái chặn và cho phép gửi lại lời mời kết bạn")]
+    public async Task Unblock_RemovesBlockAndRestoresAbility()
+    {
+        var a = await CreateUserAsync(factory);
+        var b = await CreateUserAsync(factory);
+        var clientA = await LoginAsync(factory, a.Email);
+        var clientB = await LoginAsync(factory, b.Email);
+        await MakeFriendsAsync(factory, a.Id, b.Id);
+
+        await PostFormWithTokenAsync(clientA, "/Friend/Block", Form(("friendId", b.Id.ToString())));
+        var unblockOk = await SuccessAsync(await PostFormWithTokenAsync(clientA, "/Friend/Unblock", Form(("targetUserId", b.Id.ToString()))));
+        var reqAfterUnblock = await SuccessAsync(await PostFormWithTokenAsync(clientB, "/Friend/SendRequest", Form(("receiverId", a.Id.ToString()))));
+
+        Assert.True(unblockOk);
+        Assert.True(reqAfterUnblock);
+        await factory.WithDbAsync(async db =>
+            Assert.False(await db.UserBlocks.AnyAsync(x => x.BlockerId == a.Id && x.BlockedId == b.Id)));
+    }
+
+    [Fact(DisplayName = "FRD-09 Hủy kết bạn xóa quan hệ bạn bè trong DB")]
+    public async Task Unfriend_RemovesFriendship()
+    {
+        var a = await CreateUserAsync(factory);
+        var b = await CreateUserAsync(factory);
+        var clientA = await LoginAsync(factory, a.Email);
+        await MakeFriendsAsync(factory, a.Id, b.Id);
+
+        var unfriendOk = await SuccessAsync(await PostFormWithTokenAsync(clientA, "/Friend/Unfriend", Form(("friendId", b.Id.ToString()))));
+
+        Assert.True(unfriendOk);
+        var (u1, u2) = ZaloClone.Infrastructure.UserPair.Order(a.Id, b.Id);
+        await factory.WithDbAsync(async db =>
+            Assert.False(await db.Friendships.AnyAsync(f => f.UserId1 == u1 && f.UserId2 == u2)));
+    }
 }

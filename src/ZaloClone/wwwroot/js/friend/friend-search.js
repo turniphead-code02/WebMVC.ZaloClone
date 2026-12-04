@@ -68,7 +68,10 @@
                 action = '<button type="button" class="btn btn-outline-secondary btn-sm" data-act="cancel">Hủy lời mời</button>';
                 break;
             case 'RequestReceived':
-                action = '<span class="friend-status-tag">Người này đã gửi lời mời cho bạn</span>';
+                action = '<div class="friend-result-actions">' +
+                    '<span class="friend-status-tag">Đã gửi lời mời cho bạn</span>' +
+                    '<a class="btn btn-primary btn-sm" href="/Friend/Requests">Xem lời mời</a>' +
+                    '</div>';
                 break;
             case 'Friend':
                 action = '<div class="friend-result-actions">' +
@@ -190,6 +193,7 @@
     //Gắn sự kiện
     searchBtn.addEventListener('click', search);
     input.addEventListener('keydown', function (e) {
+        if (e.isComposing || e.keyCode === 229) return;
         if (e.key === 'Enter') { e.preventDefault(); search(); }
     });
 

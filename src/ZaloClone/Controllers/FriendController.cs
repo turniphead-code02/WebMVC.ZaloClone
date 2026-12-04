@@ -22,9 +22,11 @@ public class FriendController : Controller
     [HttpGet]
     public async Task<IActionResult> SearchAsync()
     {
+        var userId = User.GetUserId();
+        ViewBag.PendingRequestCount = await _friendRequestService.CountIncomingPendingAsync(userId);
         var vm = new FriendSearchPageViewModel
         {
-            SentRequests = await _friendRequestService.GetSentRequestsAsync(User.GetUserId())
+            SentRequests = await _friendRequestService.GetSentRequestsAsync(userId)
         };
         return View(vm);
     }
@@ -56,7 +58,10 @@ public class FriendController : Controller
     [HttpGet]
     public async Task<IActionResult> ListAsync()
     {
-        var friends = await _friendRequestService.GetFriendsAsync(User.GetUserId());
+        var userId = User.GetUserId();
+        ViewBag.PendingRequestCount = await _friendRequestService.CountIncomingPendingAsync(userId);
+        ViewBag.BlockedUsers = await _friendRequestService.GetBlockedUsersAsync(userId);
+        var friends = await _friendRequestService.GetFriendsAsync(userId);
         return View("List", friends);
     }
 
@@ -66,6 +71,7 @@ public class FriendController : Controller
     public async Task<IActionResult> RequestsAsync()
     {
         var requests = await _friendRequestService.GetIncomingRequestsAsync(User.GetUserId());
+        ViewBag.PendingRequestCount = requests.Count;
         return View("Requests", requests);
     }
 
@@ -90,6 +96,22 @@ public class FriendController : Controller
     public async Task<IActionResult> BlockAsync(Guid friendId)
     {
         var result = await _friendRequestService.BlockAsync(User.GetUserId(), friendId);
+        return Json(result);
+    }
+
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> UnblockAsync(Guid targetUserId)
+    {
+        var result = await _friendRequestService.UnblockAsync(User.GetUserId(), targetUserId);
+        return Json(result);
+    }
+
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> UnfriendAsync(Guid friendId)
+    {
+        var result = await _friendRequestService.UnfriendAsync(User.GetUserId(), friendId);
         return Json(result);
     }
 

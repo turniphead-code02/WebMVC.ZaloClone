@@ -174,25 +174,6 @@
 	</style>
 </head>
 <body>
-	<div class="zalo-toast-container">
-		@if (TempData["SuccessMessage"] != null)
-		{
-			<div class="zalo-toast-item zalo-toast-success">
-				<i class="bi bi-check-circle-fill fs-5"></i>
-				<div class="flex-grow-1">@TempData["SuccessMessage"]</div>
-				<button type="button" class="btn-close btn-close-white btn-sm" onclick="this.parentElement.remove()"></button>
-			</div>
-		}
-		@if (TempData["ErrorMessage"] != null)
-		{
-			<div class="zalo-toast-item zalo-toast-error">
-				<i class="bi bi-exclamation-triangle-fill fs-5"></i>
-				<div class="flex-grow-1">@TempData["ErrorMessage"]</div>
-				<button type="button" class="btn-close btn-close-white btn-sm" onclick="this.parentElement.remove()"></button>
-			</div>
-		}
-	</div>
-
 	<a asp-controller="Account" asp-action="Login" class="zalo-brand">
 		<span class="text-zalo">Chetas</span><span class="text-clone">Chat</span>
 	</a>
@@ -226,8 +207,7 @@
 				<div asp-validation-summary="ModelOnly" class="alert alert-danger py-2 small"></div>
 
 				<div class="zalo-input-group">
-					<span class="zalo-input-icon"><i class="bi bi-phone"></i></span>
-					<span class="zalo-country-code">+84</span>
+					<span class="zalo-input-icon"><i class="bi bi-person-fill"></i></span>
 					<input asp-for="EmailOrPhone" class="zalo-input" placeholder="Số điện thoại hoặc Email" autofocus />
 				</div>
 				<span asp-validation-for="EmailOrPhone" class="text-danger small d-block mb-2"></span>

@@ -88,7 +88,8 @@
 
     if (typeof signalR === 'undefined') return; // trang không nạp thư viện SignalR -> chỉ hiện số từ server
 
-    const connection = new signalR.HubConnectionBuilder()
+    const sharedConnection = window.chetasChatConnection || null;
+    const connection = sharedConnection || new signalR.HubConnectionBuilder()
         .withUrl('/hubs/chat')
         .withAutomaticReconnect([0, 2000, 5000, 10000])
         .build();
@@ -113,7 +114,9 @@
 
     connection.onreconnected(function () { refreshPending(); });
 
-    connection.start().catch(function (err) {
-        console.error('Friend notify: lỗi kết nối SignalR', err);
-    });
+    if (!sharedConnection) {
+        connection.start().catch(function (err) {
+            console.error('Friend notify: lỗi kết nối SignalR', err);
+        });
+    }
 })();

@@ -225,6 +225,7 @@ public class FriendRequestService : IFriendRequestService
         request.UpdatedAt = DateTimeOffset.UtcNow;
         await _db.SaveChangesAsync();
 
+        await NotifyFriendshipChangedAsync(request.ReceiverId, currentUserId, "cancelled");
         return ApiResponse.Ok("Đã hủy lời mời kết bạn.");
     }
 
@@ -322,6 +323,7 @@ public class FriendRequestService : IFriendRequestService
         request.UpdatedAt = DateTimeOffset.UtcNow;
 
         await _db.SaveChangesAsync();
+        await NotifyRequestAcceptedAsync(request.SenderId, currentUserId);
         return ApiResponse.Ok("Đã chấp nhận lời mời kết bạn.");
     }
 
@@ -343,6 +345,7 @@ public class FriendRequestService : IFriendRequestService
         request.UpdatedAt = DateTimeOffset.UtcNow;
 
         await _db.SaveChangesAsync();
+        await NotifyFriendshipChangedAsync(request.SenderId, currentUserId, "rejected");
         return ApiResponse.Ok("Đã từ chối lời mời kết bạn.");
     }
 
@@ -398,7 +401,68 @@ public class FriendRequestService : IFriendRequestService
         }
 
         await _db.SaveChangesAsync();
+        await NotifyFriendshipChangedAsync(friendId, currentUserId, "blocked");
         return ApiResponse.Ok("Đã chặn người dùng.");
+    }
+
+    // 9b. BỎ CHẶN NGƯỜI DÙNG
+    public async Task<ApiResponse> UnblockAsync(Guid currentUserId, Guid targetUserId)
+    {
+        if (targetUserId == Guid.Empty || targetUserId == currentUserId)
+        {
+            return ApiResponse.Fail("Người dùng không hợp lệ.");
+        }
+
+        var block = await _db.UserBlocks
+            .FirstOrDefaultAsync(b => b.BlockerId == currentUserId && b.BlockedId == targetUserId);
+
+        if (block == null)
+        {
+            return ApiResponse.Fail("Bạn chưa chặn người dùng này.");
+        }
+
+        _db.UserBlocks.Remove(block);
+        await _db.SaveChangesAsync();
+        await NotifyFriendshipChangedAsync(targetUserId, currentUserId, "unblocked");
+        return ApiResponse.Ok("Đã bỏ chặn người dùng.");
+    }
+
+    // 9c. HỦY KẾT BẠN (UNFRIEND)
+    public async Task<ApiResponse> UnfriendAsync(Guid currentUserId, Guid friendId)
+    {
+        if (friendId == Guid.Empty || friendId == currentUserId)
+        {
+            return ApiResponse.Fail("Người dùng không hợp lệ.");
+        }
+
+        var (userId1, userId2) = UserPair.Order(currentUserId, friendId);
+        var friendship = await _db.Friendships
+            .FirstOrDefaultAsync(f => f.UserId1 == userId1 && f.UserId2 == userId2);
+
+        if (friendship == null)
+        {
+            return ApiResponse.Fail("Hai người chưa phải là bạn bè.");
+        }
+
+        _db.Friendships.Remove(friendship);
+        await _db.SaveChangesAsync();
+        await NotifyFriendshipChangedAsync(friendId, currentUserId, "removed");
+        return ApiResponse.Ok("Đã hủy kết bạn.");
+    }
+
+    // 9d. DANH SÁCH NGƯỜI DÙNG ĐÃ CHẶN
+    public async Task<List<FriendListItemViewModel>> GetBlockedUsersAsync(Guid currentUserId)
+    {
+        return await _db.UserBlocks.AsNoTracking()
+            .Where(b => b.BlockerId == currentUserId && !b.Blocked.IsDeleted)
+            .OrderBy(b => b.Blocked.DisplayName)
+            .Select(b => new FriendListItemViewModel
+            {
+                UserId = b.BlockedId,
+                DisplayName = b.Blocked.DisplayName,
+                AvatarUrl = b.Blocked.AvatarUrl
+            })
+            .ToListAsync();
     }
 
     // 10. MỞ HOẶC TẠO CHAT 1-1 VỚI BẠN BÈ
@@ -552,6 +616,23 @@ public class FriendRequestService : IFriendRequestService
         catch (DbUpdateException ex)
         {
             _logger.LogWarning(ex, "Không cập nhật được thành viên hội thoại {ConversationId}", conversationId);
+        }
+    }
+
+    private async Task NotifyFriendshipChangedAsync(Guid targetUserId, Guid actorUserId, string action)
+    {
+        try
+        {
+            await _hub.Clients.Group(ChatHub.GetUserGroupName(targetUserId))
+                .SendAsync("FriendshipChanged", new
+                {
+                    userId = actorUserId,
+                    action
+                });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Không đẩy được FriendshipChanged ({Action}) tới {Target}", action, targetUserId);
         }
     }
 

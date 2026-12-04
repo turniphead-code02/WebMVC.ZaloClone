@@ -37,9 +37,9 @@ public class ChatController : Controller
             .Include(a => a.Message)
             .FirstOrDefaultAsync(a => a.Id == attachmentId);
 
-        if (attachment == null || attachment.Message.IsRecalled)
+        if (attachment == null)
         {
-            return NotFound("Tệp không tồn tại hoặc đã bị thu hồi.");
+            return NotFound("Tệp không tồn tại.");
         }
 
         var isMember = await _db.ConversationMembers
@@ -49,13 +49,21 @@ public class ChatController : Controller
             return Forbid();
         }
 
+        if (attachment.Message.IsRecalled)
+        {
+            return NotFound("Tệp không tồn tại hoặc đã bị thu hồi.");
+        }
+
         var physicalPath = _storageService.GetPhysicalPath(attachment.StorageKey);
         if (string.IsNullOrEmpty(physicalPath) || !System.IO.File.Exists(physicalPath))
         {
             return NotFound("Không tìm thấy tệp trên máy chủ.");
         }
 
-        var contentType = string.IsNullOrWhiteSpace(attachment.FileType) ? "application/octet-stream" : attachment.FileType;
+        var contentType = !string.IsNullOrWhiteSpace(attachment.FileType) &&
+                          System.Net.Http.Headers.MediaTypeHeaderValue.TryParse(attachment.FileType, out _)
+            ? attachment.FileType
+            : "application/octet-stream";
         return PhysicalFile(physicalPath, contentType, attachment.FileName, enableRangeProcessing: true);
     }
 

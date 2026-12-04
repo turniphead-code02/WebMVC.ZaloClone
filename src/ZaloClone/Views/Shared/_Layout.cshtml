@@ -48,6 +48,12 @@
                         @if (User.Identity?.IsAuthenticated == true)
                         {
                             <li class="nav-item">
+                                <a class="nav-link text-dark fw-medium" asp-area="" asp-controller="Friend" asp-action="List">Bạn bè</a>
+                            </li>
+                            <li class="nav-item">
+                                <a class="nav-link text-dark fw-medium" asp-area="" asp-controller="Friend" asp-action="Requests">Lời mời</a>
+                            </li>
+                            <li class="nav-item">
                                 <a class="nav-link text-dark fw-medium" asp-area="" asp-controller="Friend" asp-action="Search">Tìm &amp; Kết bạn</a>
                             </li>
                             <li class="nav-item">
@@ -74,9 +80,12 @@
                                 </a>
                             </li>
                             <li class="nav-item">
-                                <a class="btn btn-outline-danger btn-sm fw-semibold" asp-controller="Account" asp-action="Logout">
-                                    Đăng xuất
-                                </a>
+                                <form asp-controller="Account" asp-action="Logout" method="post" class="d-inline m-0">
+                                    @Html.AntiForgeryToken()
+                                    <button type="submit" class="btn btn-outline-danger btn-sm fw-semibold">
+                                        Đăng xuất
+                                    </button>
+                                </form>
                             </li>
                         }
                         else

@@ -4,6 +4,27 @@
 }
 
 <div class="container py-4">
+    @{
+        int pendingCount = ViewBag.PendingRequestCount is int c ? c : Model.Count;
+    }
+    <ul class="nav nav-pills gap-2 mb-4">
+        <li class="nav-item">
+            <a class="nav-link" asp-controller="Friend" asp-action="List">Bạn bè</a>
+        </li>
+        <li class="nav-item">
+            <a class="nav-link active d-inline-flex align-items-center gap-2" asp-controller="Friend" asp-action="Requests">
+                <span>Lời mời kết bạn</span>
+                @if (pendingCount > 0)
+                {
+                    <span class="badge bg-light text-danger rounded-pill">@pendingCount</span>
+                }
+            </a>
+        </li>
+        <li class="nav-item">
+            <a class="nav-link" asp-controller="Friend" asp-action="Search">Thêm bạn</a>
+        </li>
+    </ul>
+
     <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
         <div>
             <h1 class="h3 mb-1">Lời mời kết bạn</h1>

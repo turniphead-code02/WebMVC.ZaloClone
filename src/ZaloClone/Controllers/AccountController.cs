@@ -107,7 +107,8 @@ public class AccountController : Controller
         }
         else if (User.Identity?.IsAuthenticated == true)
         {
-            return User.IsAdmin() ? RedirectToAction("Admin", "Admin") : LocalRedirect(returnUrl ?? "/");
+            var safeReturn = !string.IsNullOrEmpty(returnUrl) && Url.IsLocalUrl(returnUrl) ? returnUrl : "/";
+            return User.IsAdmin() ? RedirectToAction("Admin", "Admin") : LocalRedirect(safeReturn);
         }
         else if (Request.Cookies.ContainsKey("ZaloClone.Auth") && !string.IsNullOrEmpty(returnUrl))
         {
@@ -218,7 +219,8 @@ public class AccountController : Controller
 
     // 3. ĐĂNG XUẤT (/Account/Logout)
     [AllowAnonymous]
-    [AcceptVerbs("GET", "POST")]
+    [HttpPost]
+    [ValidateAntiForgeryToken]
     public async Task<IActionResult> Logout()
     {
         var userId = User.GetUserId();
@@ -230,6 +232,15 @@ public class AccountController : Controller
         await HttpContext.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
         TempData["SuccessMessage"] = "Bạn đã đăng xuất thành công.";
         return RedirectToAction(nameof(Login));
+    }
+
+    [AllowAnonymous]
+    [HttpGet]
+    public IActionResult Logout(bool? unused = null)
+    {
+        return User.Identity?.IsAuthenticated == true
+            ? RedirectToAction("Index", "Home")
+            : RedirectToAction(nameof(Login));
     }
 
     // 4. TỪ CHỐI TRUY CẬP (/Account/AccessDenied)
@@ -273,14 +284,23 @@ public class AccountController : Controller
             TempData["DevOtpNotice"] = result.Message;
         }
         TempData["SuccessMessage"] = "Đã tạo mã xác thực OTP khôi phục mật khẩu!";
-        return RedirectToAction(nameof(ResetPassword), new { email = result.Data });
+        if ((model.EmailOrPhone ?? string.Empty).Contains('@'))
+        {
+            return RedirectToAction(nameof(ResetPassword), new { email = result.Data });
+        }
+
+        TempData["ResetEmail"] = result.Data;
+        return RedirectToAction(nameof(ResetPassword));
     }
 
     [HttpGet]
     [AllowAnonymous]
     public IActionResult ResetPassword(string? email = null)
     {
-        return View(ResolveAccountView("ResetPassword", "Resetpassword"), new ResetPasswordViewModel { Email = email ?? string.Empty });
+        var resolvedEmail = !string.IsNullOrWhiteSpace(email)
+            ? email
+            : (TempData["ResetEmail"] as string ?? string.Empty);
+        return View(ResolveAccountView("ResetPassword", "Resetpassword"), new ResetPasswordViewModel { Email = resolvedEmail });
     }
 
     [HttpPost]
@@ -309,6 +329,7 @@ public class AccountController : Controller
 
     // 6. KIỂM TRA SECURITYSTAMP THỜI GIAN THỰC (/Account/CheckSession)
     [AllowAnonymous]
+    [DisableRateLimiting]
     [HttpGet]
     public async Task<IActionResult> CheckSession()
     {

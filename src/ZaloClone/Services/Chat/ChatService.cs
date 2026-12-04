@@ -23,8 +23,11 @@ public class ChatService : IChatService
     private readonly IHubContext<ChatHub> _hubContext;
     private readonly ILogger<ChatService> _logger;
 
+    private static readonly TimeSpan VietnamOffset = TimeSpan.FromHours(7);
     private static readonly string[] AllowedImageExts = { ".jpg", ".jpeg", ".png", ".webp", ".gif" };
     private static readonly string[] AllowedFileExts = { ".pdf", ".docx", ".xlsx", ".pptx", ".zip", ".txt" };
+
+    private static string FormatVietnamTime(DateTimeOffset dt) => dt.ToOffset(VietnamOffset).ToString("HH:mm");
 
     public ChatService(
         AppDbContext context,
@@ -64,7 +67,7 @@ public class ChatService : IChatService
                 Content = m.IsRecalled ? "Tin nhắn đã được thu hồi" : (m.Content ?? ""),
                 MessageType = m.IsRecalled ? "Recalled" : m.MessageType,
                 CreatedAt = m.CreatedAt,
-                FormattedTime = m.CreatedAt.ToString("HH:mm"),
+                FormattedTime = FormatVietnamTime(m.CreatedAt),
                 IsSelf = m.SenderId == userId
             })
             .ToListAsync();
@@ -83,8 +86,8 @@ public class ChatService : IChatService
             FileType = fileType,
             FileSize = a.FileSize,
             FormattedSize = a.FileSize >= 1024 * 1024
-                ? $"{a.FileSize / (1024 * 1024)}mb"
-                : $"{a.FileSize / 1024}kb",
+                ? $"{a.FileSize / (1024 * 1024)} MB"
+                : $"{Math.Max(1L, (a.FileSize + 1023) / 1024)} KB",
             StorageKey = a.StorageKey,
             IconClass = fileType.Contains("pdf") ? "bi-file-earmark-pdf text-danger" :
                         fileType.Contains("image") ? "bi-image text-success" :
@@ -158,7 +161,7 @@ public class ChatService : IChatService
             Content = m.IsRecalled ? "Tin nhắn đã được thu hồi" : (m.Content ?? ""),
             MessageType = m.IsRecalled ? "Recalled" : m.MessageType,
             CreatedAt = m.CreatedAt,
-            FormattedTime = m.CreatedAt.ToString("HH:mm"),
+            FormattedTime = FormatVietnamTime(m.CreatedAt),
             IsSelf = m.SenderId == userId,
             ReplyToId = m.ReplyToId,
             ReplyToSenderName = m.ReplyTo != null
@@ -214,6 +217,13 @@ public class ChatService : IChatService
 
     private async Task<(bool Allowed, string? Error, List<Guid> MemberIds)> ValidateSendPermissionAsync(Guid conversationId, Guid senderId)
     {
+        var senderActive = await _context.Users.AsNoTracking()
+            .AnyAsync(u => u.Id == senderId && !u.IsDeleted && !u.IsLocked && !u.MustChangePassword);
+        if (!senderActive)
+        {
+            return (false, "Tài khoản của bạn không có quyền thực hiện thao tác này.", new List<Guid>());
+        }
+
         var activeMemberIds = await _context.ConversationMembers
             .Where(m => m.ConversationId == conversationId && m.LeftAt == null)
             .Select(m => m.UserId)
@@ -281,6 +291,8 @@ public class ChatService : IChatService
                      && m.SenderId == senderId
                      && m.MessageType == "Text"
                      && m.Content == trimmed
+                     && m.ReplyToId == replyToId
+                     && !m.IsRecalled
                      && m.CreatedAt >= duplicateCutoff)
             .OrderByDescending(m => m.CreatedAt)
             .FirstOrDefaultAsync();
@@ -296,7 +308,7 @@ public class ChatService : IChatService
                 Content = existingDuplicate.Content ?? trimmed,
                 MessageType = existingDuplicate.MessageType,
                 CreatedAt = existingDuplicate.CreatedAt,
-                FormattedTime = existingDuplicate.CreatedAt.ToString("HH:mm"),
+                FormattedTime = FormatVietnamTime(existingDuplicate.CreatedAt),
                 IsSelf = true
             }, "Gửi tin nhắn thành công.");
         }
@@ -337,7 +349,7 @@ public class ChatService : IChatService
             Content = message.Content,
             MessageType = message.MessageType,
             CreatedAt = message.CreatedAt,
-            FormattedTime = message.CreatedAt.ToString("HH:mm"),
+            FormattedTime = FormatVietnamTime(message.CreatedAt),
             IsSelf = true
         };
 
@@ -380,7 +392,7 @@ public class ChatService : IChatService
 
         if (!isImage && !isDoc)
         {
-            return ApiResponse<MessageDto>.Fail("Định dạng không hỗ trợ. Chỉ chấp nhận ảnh (.jpg, .png, .webp) hoặc file (.pdf, .docx, .xlsx, .pptx, .zip, .txt).");
+            return ApiResponse<MessageDto>.Fail("Định dạng không hỗ trợ. Chỉ chấp nhận ảnh (.jpg, .jpeg, .png, .gif, .webp) hoặc tệp (.pdf, .docx, .xlsx, .pptx, .zip, .txt).");
         }
 
         long maxBytes = isImage ? 10L * 1024 * 1024 : 50L * 1024 * 1024;
@@ -389,6 +401,27 @@ public class ChatService : IChatService
             return ApiResponse<MessageDto>.Fail(isImage
                 ? "Dung lượng ảnh vượt quá giới hạn 10 MB."
                 : "Dung lượng file đính kèm vượt quá giới hạn 50 MB.");
+        }
+
+        var safeFileName = Path.GetFileName(file.FileName);
+        if (string.IsNullOrWhiteSpace(safeFileName))
+        {
+            safeFileName = $"file{ext}";
+        }
+        if (safeFileName.Length > 255)
+        {
+            var baseName = Path.GetFileNameWithoutExtension(safeFileName);
+            var maxBaseLen = Math.Max(1, 255 - ext.Length);
+            safeFileName = (baseName.Length > maxBaseLen ? baseName[..maxBaseLen] : baseName) + ext;
+        }
+
+        var safeContentType = "application/octet-stream";
+        if (!string.IsNullOrWhiteSpace(file.ContentType) &&
+            file.ContentType.Length <= 100 &&
+            System.Net.Http.Headers.MediaTypeHeaderValue.TryParse(file.ContentType, out var parsedType) &&
+            !string.IsNullOrWhiteSpace(parsedType.MediaType))
+        {
+            safeContentType = parsedType.MediaType;
         }
 
         string category = isImage ? "chat-images" : "chat-files";
@@ -400,7 +433,7 @@ public class ChatService : IChatService
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Lỗi khi lưu file {FileName}", file.FileName);
+            _logger.LogError(ex, "Lỗi khi lưu file {FileName}", safeFileName);
             return ApiResponse<MessageDto>.Fail($"Không thể lưu file: {ex.Message}");
         }
 
@@ -422,7 +455,7 @@ public class ChatService : IChatService
             Id = Guid.NewGuid(),
             ConversationId = conversationId,
             SenderId = senderId,
-            Content = isImage ? $"[Ảnh] {file.FileName}" : $"[Tệp] {file.FileName}",
+            Content = isImage ? $"[Ảnh] {safeFileName}" : $"[Tệp] {safeFileName}",
             MessageType = isImage ? "Image" : "File",
             ReplyToId = replyMsg?.Id,
             CreatedAt = now
@@ -434,9 +467,9 @@ public class ChatService : IChatService
         {
             Id = attachmentId,
             MessageId = message.Id,
-            FileName = file.FileName,
+            FileName = safeFileName,
             StorageKey = storageKey,
-            FileType = file.ContentType,
+            FileType = safeContentType,
             FileSize = file.Length,
             CreatedAt = now
         };
@@ -450,7 +483,16 @@ public class ChatService : IChatService
             conv.UpdatedAt = now;
         }
 
-        await _context.SaveChangesAsync();
+        try
+        {
+            await _context.SaveChangesAsync();
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Lưu thông tin file {FileName} vào DB thất bại, đang dọn tệp rác", safeFileName);
+            await _storageService.DeleteFileAsync(storageKey);
+            return ApiResponse<MessageDto>.Fail("Không thể lưu thông tin tệp đính kèm. Vui lòng thử lại.");
+        }
 
         var replySenderName = replyMsg != null ? (replyMsg.Sender?.DisplayName ?? "Hệ thống") : null;
         var replyContent = replyMsg != null
@@ -466,7 +508,7 @@ public class ChatService : IChatService
             Content = message.Content,
             MessageType = message.MessageType,
             CreatedAt = message.CreatedAt,
-            FormattedTime = message.CreatedAt.ToString("HH:mm"),
+            FormattedTime = FormatVietnamTime(message.CreatedAt),
             IsSelf = true
         };
 
@@ -483,7 +525,7 @@ public class ChatService : IChatService
                 content = message.Content,
                 messageType = message.MessageType,
                 fileUrl = fileUrl,
-                fileName = file.FileName,
+                fileName = safeFileName,
                 fileSize = file.Length,
                 attachments = new[] { attachmentDto },
                 replyToId = message.ReplyToId,
@@ -511,18 +553,21 @@ public class ChatService : IChatService
             return ApiResponse.Fail("Bạn chỉ có thể thu hồi tin nhắn của chính mình.");
         }
 
+        var isMember = await _context.ConversationMembers
+            .AnyAsync(m => m.ConversationId == message.ConversationId && m.UserId == userId && m.LeftAt == null);
+        if (!isMember)
+        {
+            return ApiResponse.Fail("Bạn không còn là thành viên của cuộc trò chuyện này.");
+        }
+
         if (message.IsRecalled)
         {
             return ApiResponse.Fail("Tin nhắn này đã được thu hồi trước đó.");
         }
 
-        // CHAT-14: Xóa file vật lý và attachment khi thu hồi tin nhắn có file
+        var storageKeysToDelete = message.Attachments.Select(a => a.StorageKey).ToList();
         if (message.Attachments.Count > 0)
         {
-            foreach (var att in message.Attachments)
-            {
-                await _storageService.DeleteFileAsync(att.StorageKey);
-            }
             _context.MessageAttachments.RemoveRange(message.Attachments);
         }
 
@@ -538,8 +583,23 @@ public class ChatService : IChatService
 
         await _context.SaveChangesAsync();
 
+        foreach (var storageKey in storageKeysToDelete)
+        {
+            await _storageService.DeleteFileAsync(storageKey);
+        }
+
+        var conv = await _context.Conversations.AsNoTracking()
+            .Where(c => c.Id == message.ConversationId)
+            .Select(c => new { c.LastMessageId })
+            .FirstOrDefaultAsync();
+
         await _hubContext.Clients.Groups(await GetActiveMemberUserGroupsAsync(message.ConversationId))
-            .SendAsync("MessageRecalled", new { messageId = message.Id, conversationId = message.ConversationId });
+            .SendAsync("MessageRecalled", new
+            {
+                messageId = message.Id,
+                conversationId = message.ConversationId,
+                isLastMessage = conv?.LastMessageId == message.Id
+            });
 
         return ApiResponse.Ok("Đã thu hồi tin nhắn.");
     }
@@ -555,17 +615,20 @@ public class ChatService : IChatService
             return ApiResponse<ChatMessageDetailDto>.Fail("Không tìm thấy tin nhắn.");
         }
 
-        var isMember = await _context.ConversationMembers
-            .AnyAsync(m => m.ConversationId == message.ConversationId && m.UserId == userId && m.LeftAt == null);
-
-        if (!isMember)
+        var perm = await ValidateSendPermissionAsync(message.ConversationId, userId);
+        if (!perm.Allowed)
         {
-            return ApiResponse<ChatMessageDetailDto>.Fail("Bạn không phải thành viên của cuộc trò chuyện này.");
+            return ApiResponse<ChatMessageDetailDto>.Fail(perm.Error ?? "Bạn không có quyền thao tác trong cuộc trò chuyện này.");
         }
 
         if (message.IsRecalled)
         {
             return ApiResponse<ChatMessageDetailDto>.Fail("Không thể ghim tin nhắn đã thu hồi.");
+        }
+
+        if (string.Equals(message.MessageType, "System", StringComparison.OrdinalIgnoreCase))
+        {
+            return ApiResponse<ChatMessageDetailDto>.Fail("Không thể ghim tin nhắn hệ thống.");
         }
 
         var now = DateTimeOffset.UtcNow;
@@ -621,7 +684,7 @@ public class ChatService : IChatService
             Content = content,
             MessageType = message.MessageType,
             CreatedAt = message.CreatedAt,
-            FormattedTime = message.CreatedAt.ToString("HH:mm"),
+            FormattedTime = FormatVietnamTime(message.CreatedAt),
             IsSelf = message.SenderId == userId,
             IsPinned = message.IsPinned
         };

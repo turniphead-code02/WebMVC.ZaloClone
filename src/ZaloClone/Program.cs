@@ -1,5 +1,7 @@
 using System.Security.Claims;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using ZaloClone.Data;
@@ -66,6 +68,7 @@ builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationSc
             if (userId == Guid.Empty)
             {
                 context.RejectPrincipal();
+                await context.HttpContext.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
                 return;
             }
 
@@ -79,13 +82,15 @@ builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationSc
             if (user == null || user.IsDeleted || user.IsLocked)
             {
                 context.RejectPrincipal();
+                await context.HttpContext.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
                 return;
             }
 
             var claimStamp = context.Principal?.FindFirstValue("SecurityStamp");
-            if (claimStamp != null && claimStamp != user.SecurityStamp.ToString())
+            if (string.IsNullOrEmpty(claimStamp) || !string.Equals(claimStamp, user.SecurityStamp.ToString(), StringComparison.OrdinalIgnoreCase))
             {
                 context.RejectPrincipal();
+                await context.HttpContext.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
             }
         };
     });
@@ -195,11 +200,13 @@ else
     app.UseHsts();
 }
 
-app.UseForwardedHeaders(new ForwardedHeadersOptions
+var forwardedOptions = new ForwardedHeadersOptions
 {
-    ForwardedHeaders = Microsoft.AspNetCore.HttpOverrides.ForwardedHeaders.XForwardedFor
-                     | Microsoft.AspNetCore.HttpOverrides.ForwardedHeaders.XForwardedProto
-});
+    ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto
+};
+forwardedOptions.KnownIPNetworks.Clear();
+forwardedOptions.KnownProxies.Clear();
+app.UseForwardedHeaders(forwardedOptions);
 if (app.Environment.IsDevelopment())
 {
     app.UseHttpsRedirection();

@@ -43,8 +43,14 @@ public class GroupService : IGroupService
             return ApiResponse<GroupDetailDto>.Fail("Tên nhóm không được để trống.");
         }
 
+        var trimmedTitle = title.Trim();
+        if (trimmedTitle.Length > 150)
+        {
+            return ApiResponse<GroupDetailDto>.Fail("Tên nhóm không được vượt quá 150 ký tự.");
+        }
+
         var creator = await _context.Users.FindAsync(creatorId);
-        if (creator == null)
+        if (creator == null || creator.IsDeleted || creator.IsLocked)
         {
             return ApiResponse<GroupDetailDto>.Fail("Người tạo nhóm không hợp lệ.");
         }
@@ -78,7 +84,7 @@ public class GroupService : IGroupService
         {
             Id = Guid.NewGuid(),
             IsGroup = true,
-            Title = title.Trim(),
+            Title = trimmedTitle,
             AvatarUrl = avatarUrl,
             CreatedById = creatorId,
             CreatedAt = now,
@@ -273,11 +279,11 @@ public class GroupService : IGroupService
             {
                 id = sysMsg.Id,
                 conversationId = groupId,
-                senderId = actorId,
+                senderId = (Guid?)null,
                 senderName = "Hệ thống",
                 content = sysMsg.Content,
                 messageType = "System",
-                createdAt = sysMsg.CreatedAt.ToString("HH:mm")
+                createdAt = sysMsg.CreatedAt.ToOffset(TimeSpan.FromHours(7)).ToString("HH:mm")
             });
 
         // Thành viên mới thấy nhóm xuất hiện ở Cột 2 ngay lập tức
@@ -308,6 +314,11 @@ public class GroupService : IGroupService
             return ApiResponse.Fail("Chỉ trưởng nhóm mới có quyền xóa thành viên.");
         }
 
+        if (memberId == actorId)
+        {
+            return ApiResponse.Fail("Trưởng nhóm không thể tự xóa chính mình. Hãy dùng chức năng Rời nhóm hoặc Giải tán nhóm.");
+        }
+
         var targetMember = await _context.ConversationMembers
             .Include(m => m.User)
             .FirstOrDefaultAsync(m => m.ConversationId == groupId && m.UserId == memberId && m.LeftAt == null);
@@ -317,7 +328,8 @@ public class GroupService : IGroupService
             return ApiResponse.Fail("Thành viên không tồn tại trong nhóm.");
         }
 
-        targetMember.LeftAt = DateTimeOffset.UtcNow;
+        var now = DateTimeOffset.UtcNow;
+        targetMember.LeftAt = now;
 
         var sysMsg = new Message
         {
@@ -326,10 +338,11 @@ public class GroupService : IGroupService
             SenderId = null, // tin hệ thống: DB bắt buộc sender_id NULL (chk_message_sender_type)
             Content = $"{targetMember.User.DisplayName} đã bị xóa khỏi nhóm.",
             MessageType = "System",
-            CreatedAt = DateTimeOffset.UtcNow
+            CreatedAt = now
         };
         _context.Messages.Add(sysMsg);
         group.LastMessageId = sysMsg.Id;
+        group.UpdatedAt = now;
 
         await _context.SaveChangesAsync();
 
@@ -343,11 +356,11 @@ public class GroupService : IGroupService
             {
                 id = sysMsg.Id,
                 conversationId = groupId,
-                senderId = actorId,
+                senderId = (Guid?)null,
                 senderName = "Hệ thống",
                 content = sysMsg.Content,
                 messageType = "System",
-                createdAt = sysMsg.CreatedAt.ToString("HH:mm")
+                createdAt = sysMsg.CreatedAt.ToOffset(TimeSpan.FromHours(7)).ToString("HH:mm")
             });
         await _hubContext.Clients.Group(ChatHub.GetUserGroupName(memberId))
             .SendAsync("MemberRemoved", new { conversationId = groupId, title = group.Title });
@@ -445,24 +458,24 @@ public class GroupService : IGroupService
         {
             id = leaveMsg.Id,
             conversationId = groupId,
-            senderId = memberId,
+            senderId = (Guid?)null,
             senderName = "Hệ thống",
             content = leaveMsg.Content,
             messageType = "System",
-            createdAt = leaveMsg.CreatedAt.ToString("HH:mm")
+            createdAt = leaveMsg.CreatedAt.ToOffset(TimeSpan.FromHours(7)).ToString("HH:mm")
         });
 
-        if (promoteMsg != null)
+        if (promoteMsg != null && promotedMember != null)
         {
             await _hubContext.Clients.Groups(remainingUserGroups).SendAsync("ReceiveMessage", new
             {
                 id = promoteMsg.Id,
                 conversationId = groupId,
-                senderId = promotedMember!.UserId,
+                senderId = (Guid?)null,
                 senderName = "Hệ thống",
                 content = promoteMsg.Content,
                 messageType = "System",
-                createdAt = promoteMsg.CreatedAt.ToString("HH:mm")
+                createdAt = promoteMsg.CreatedAt.ToOffset(TimeSpan.FromHours(7)).ToString("HH:mm")
             });
 
             // #31: báo trưởng nhóm mới để giao diện hiện ngay nút Thêm / Giải tán / Xóa thành viên
@@ -520,6 +533,27 @@ public class GroupService : IGroupService
 
         await _context.SaveChangesAsync();
 
+        // Dọn dẹp file vật lý của nhóm (best-effort)
+        try
+        {
+            var attachmentKeys = await _context.MessageAttachments
+                .Where(a => a.Message.ConversationId == groupId)
+                .Select(a => a.StorageKey)
+                .ToListAsync();
+            foreach (var key in attachmentKeys)
+            {
+                await _storageService.DeleteFileAsync(key);
+            }
+            if (!string.IsNullOrWhiteSpace(group.AvatarUrl) && group.AvatarUrl.StartsWith("/uploads/"))
+            {
+                await _storageService.DeleteFileAsync(group.AvatarUrl.TrimStart('/'));
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Không xóa hết tệp vật lý khi giải tán nhóm {GroupId}", groupId);
+        }
+
         var memberGroups = activeMembers.Select(m => ChatHub.GetUserGroupName(m.UserId)).ToList();
         await _hubContext.Clients.Groups(memberGroups)
             .SendAsync("GroupDisbanded", new { conversationId = groupId });
@@ -549,7 +583,7 @@ public class GroupService : IGroupService
             .ToListAsync();
 
         var activeUserIds = await _context.Users
-            .Where(u => candidateIds.Contains(u.Id) && !u.IsDeleted)
+            .Where(u => candidateIds.Contains(u.Id) && !u.IsDeleted && !u.IsLocked)
             .Select(u => u.Id)
             .ToListAsync();
 
@@ -594,23 +628,38 @@ public class GroupService : IGroupService
 
     public async Task<ApiResponse<List<FriendOptionDto>>> GetFriendsForGroupInviteAsync(Guid userId, Guid? groupId = null)
     {
-        // Lấy danh sách bạn bè
+        HashSet<Guid> currentMembers = new();
+        if (groupId.HasValue)
+        {
+            var isGroupMember = await _context.ConversationMembers
+                .AnyAsync(m => m.ConversationId == groupId.Value && m.UserId == userId && m.LeftAt == null);
+            if (!isGroupMember)
+            {
+                return ApiResponse<List<FriendOptionDto>>.Fail("Không có quyền truy cập danh sách thành viên nhóm.");
+            }
+
+            currentMembers = (await _context.ConversationMembers
+                .Where(m => m.ConversationId == groupId.Value && m.LeftAt == null)
+                .Select(m => m.UserId)
+                .ToListAsync()).ToHashSet();
+        }
+
+        // Lấy danh sách bạn bè hợp lệ (không bị xóa, không bị khóa, không bị chặn)
         var friendships = await _context.Friendships
             .Where(f => f.UserId1 == userId || f.UserId2 == userId)
             .Include(f => f.User1)
             .Include(f => f.User2)
             .ToListAsync();
 
-        var friends = friendships.Select(f => f.UserId1 == userId ? f.User2 : f.User1).ToList();
+        var blockedIds = (await _context.UserBlocks
+            .Where(b => b.BlockerId == userId || b.BlockedId == userId)
+            .Select(b => b.BlockerId == userId ? b.BlockedId : b.BlockerId)
+            .ToListAsync()).ToHashSet();
 
-        HashSet<Guid> currentMembers = new();
-        if (groupId.HasValue)
-        {
-            currentMembers = (await _context.ConversationMembers
-                .Where(m => m.ConversationId == groupId.Value && m.LeftAt == null)
-                .Select(m => m.UserId)
-                .ToListAsync()).ToHashSet();
-        }
+        var friends = friendships
+            .Select(f => f.UserId1 == userId ? f.User2 : f.User1)
+            .Where(u => !u.IsDeleted && !u.IsLocked && !blockedIds.Contains(u.Id))
+            .ToList();
 
         var result = friends.Select(f => new FriendOptionDto
         {

@@ -74,11 +74,12 @@
                         <td class="fw-medium">@(string.IsNullOrEmpty(group.Title) ? "Nhóm không tên" : group.Title)</td>
                         <td>@(group.CreatedBy != null ? group.CreatedBy.DisplayName : "Không rõ")</td>
                         <td>
-                            <span class="badge bg-info text-dark">@(group.Members != null ? group.Members.Count : 0) thành viên</span>
+                            @{ var activeCount = group.Members != null ? group.Members.Count(m => m.LeftAt == null) : 0; }
+                            <span class="badge bg-info text-dark">@activeCount thành viên</span>
                         </td>
-                        <td>@group.CreatedAt.ToString("dd/MM/yyyy HH:mm")</td>
+                        <td>@group.CreatedAt.ToOffset(TimeSpan.FromHours(7)).ToString("dd/MM/yyyy HH:mm")</td>
                         <td>
-                            @if (group.Members != null && group.Members.Any())
+                            @if (activeCount > 0)
                             {
                                 <span class="badge bg-success">Đang hoạt động</span>
                             }

@@ -131,17 +131,17 @@
 
 <div class="container py-4">
 	<div class="d-flex justify-content-between align-items-center mb-3">
-		<h4 class="fw-bold mb-0" style="color:#0068ff;">Trang cá nhân</h4>
+		<h4 class="fw-bold mb-0" style="color:#0068ff;">@(Model.IsOwnProfile ? "Trang cá nhân" : $"Hồ sơ: {Model.DisplayName}")</h4>
 		<a asp-controller="Home" asp-action="Index" class="btn btn-primary btn-sm px-3 fw-semibold" style="background-color:#0068ff;">
 			<i class="bi bi-arrow-left me-1"></i>Quay lại màn hình chat
 		</a>
 	</div>
 
 	<div class="row g-4">
-		<div class="col-lg-4">
+		<div class="@(Model.IsOwnProfile ? "col-lg-4" : "col-lg-6 mx-auto")">
 			<div class="card shadow-sm border-0 rounded-4 overflow-hidden text-center">
 				<!-- ẢNH NỀN (COVER) -->
-				<div class="profile-cover-box" onclick="openProfileImagePreview('@(hasCover ? Model.CoverUrl : "")', 'Ảnh nền của @Model.DisplayName')" title="Bấm để xem ảnh nền">
+				<div class="profile-cover-box" data-preview-url="@(hasCover ? Model.CoverUrl : "")" data-preview-title="Ảnh nền của @Model.DisplayName" title="Bấm để xem ảnh nền">
 					@if (hasCover)
 					{
 						<img src="@Model.CoverUrl" alt="Ảnh nền của @Model.DisplayName" />
@@ -158,18 +158,28 @@
 							 src="@avatarSrc"
 							 alt="Avatar của @Model.DisplayName"
 							 class="profile-avatar rounded-circle shadow-sm profile-avatar-clickable"
-							 onclick="openProfileImagePreview('@avatarSrc', 'Ảnh đại diện của @Model.DisplayName')"
+							 data-preview-url="@avatarSrc"
+							 data-preview-title="Ảnh đại diện của @Model.DisplayName"
 							 title="Bấm để xem ảnh đại diện" />
 					</div>
 
 					<h5 class="fw-bold mb-1">@Model.DisplayName</h5>
-					<p class="text-muted small mb-3">@Model.Email</p>
+					@if (Model.IsOwnProfile)
+					{
+						<p class="text-muted small mb-3">@Model.Email</p>
+					}
+					else
+					{
+						<p class="text-muted small mb-3">@(string.IsNullOrWhiteSpace(Model.Bio) ? "Thành viên ChetasChat" : Model.Bio)</p>
+					}
 
+					@if (Model.IsOwnProfile)
+					{
 					<!-- QUẢN LÝ ẢNH ĐẠI DIỆN -->
 					<div class="border rounded-3 p-2 mb-3 text-start bg-light">
 						<div class="d-flex justify-content-between align-items-center mb-2">
 							<span class="small fw-semibold"><i class="bi bi-person-circle me-1 text-primary"></i>Ảnh đại diện</span>
-							<button type="button" class="btn btn-link btn-sm p-0 text-decoration-none" onclick="openProfileImagePreview('@avatarSrc', 'Ảnh đại diện của @Model.DisplayName')">
+							<button type="button" class="btn btn-link btn-sm p-0 text-decoration-none" data-preview-url="@avatarSrc" data-preview-title="Ảnh đại diện của @Model.DisplayName">
 								Xem ảnh
 							</button>
 						</div>
@@ -195,7 +205,7 @@
 							<span class="small fw-semibold"><i class="bi bi-image me-1 text-primary"></i>Ảnh nền</span>
 							@if (hasCover)
 							{
-								<button type="button" class="btn btn-link btn-sm p-0 text-decoration-none" onclick="openProfileImagePreview('@Model.CoverUrl', 'Ảnh nền của @Model.DisplayName')">
+								<button type="button" class="btn btn-link btn-sm p-0 text-decoration-none" data-preview-url="@Model.CoverUrl" data-preview-title="Ảnh nền của @Model.DisplayName">
 									Xem ảnh
 								</button>
 							}
@@ -223,10 +233,13 @@
 							<button type="submit" class="btn btn-danger btn-sm w-100">Đăng xuất</button>
 						</form>
 					</div>
+					}
 				</div>
 			</div>
 		</div>
 
+		@if (Model.IsOwnProfile)
+		{
 		<div class="col-lg-8">
 			<div class="card shadow-sm border-0 rounded-4 p-4">
 				<h5 class="fw-bold mb-3" style="color:#0068ff;">Thông tin cá nhân</h5>
@@ -269,9 +282,12 @@
 			</div>
 
 		</div>
+		}
 	</div>
 </div>
 
+@if (Model.IsOwnProfile)
+{
 <!-- MODAL ĐỔI MẬT KHẨU (GỘP MẬT KHẨU CŨ & QUÊN MẬT KHẨU BẰNG OTP) -->
 <div class="modal fade" id="changePasswordModal" tabindex="-1" aria-hidden="true">
 	<div class="modal-dialog modal-dialog-centered">
@@ -392,6 +408,7 @@
 		</div>
 	</div>
 </div>
+}
 
 <!-- MODAL XEM ẢNH PHÓNG TO (AVATAR & ẢNH NỀN) -->
 <div class="modal fade" id="profileImagePreviewModal" tabindex="-1" aria-hidden="true">
@@ -417,10 +434,10 @@
 
 		var rules = {
 			length: function(v) { return v.length >= 8; },
-			upper: function(v) { return /[A-Z]/.test(v); },
-			lower: function(v) { return /[a-z]/.test(v); },
-			digit: function(v) { return /[0-9]/.test(v); },
-			special: function(v) { return /[^A-Za-z0-9\s]/.test(v); }
+			upper: function(v) { return /\p{Lu}/u.test(v); },
+			lower: function(v) { return /\p{Ll}/u.test(v); },
+			digit: function(v) { return /\p{Nd}/u.test(v); },
+			special: function(v) { return /[^\p{L}\p{N}\s]/u.test(v); }
 		};
 
 		function update() {
@@ -489,6 +506,12 @@
 		new bootstrap.Modal(document.getElementById('profileImagePreviewModal')).show();
 	}
 
+	document.querySelectorAll('[data-preview-url]').forEach(function(el) {
+		el.addEventListener('click', function() {
+			openProfileImagePreview(el.dataset.previewUrl || '', el.dataset.previewTitle || 'Xem ảnh');
+		});
+	});
+
 	setTimeout(function() {
 		document.querySelectorAll('.zalo-toast-item').forEach(function(el) {
 			el.style.transition = 'opacity 0.4s ease';
@@ -509,5 +532,5 @@
 				window.location.replace('/Account/Login?expired=true');
 			}
 		} catch (e) { }
-	}, 2000);
+	}, 15000);
 </script>

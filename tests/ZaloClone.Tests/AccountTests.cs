@@ -294,6 +294,22 @@ public class AccountTests(ZaloAppFactory factory)
         }
     }
 
+    [Fact(DisplayName = "PRF-01 Xem hồ sơ người khác ẩn Email/SĐT cá nhân và form chỉnh sửa")]
+    public async Task Profile_ViewingOtherUser_HidesPrivateInfoAndEditForms()
+    {
+        var viewer = await TestData.CreateUserAsync(factory);
+        var target = await TestData.CreateUserAsync(factory, "Người Được Xem");
+        var client = await LoginAsync(factory, viewer.Email);
+
+        var response = await client.GetAsync($"/Profile?id={target.Id}");
+        var html = WebUtility.HtmlDecode(await response.Content.ReadAsStringAsync());
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Contains(target.DisplayName, html);
+        Assert.DoesNotContain(target.Email, html);
+        Assert.DoesNotContain("/Profile/EditProfile", html);
+    }
+
     private sealed class FakeEmailSender : IEmailSender
     {
         public bool Result { get; init; } = true;

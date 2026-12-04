@@ -30,6 +30,7 @@ namespace ZaloClone.Controllers;
 [Authorize]
 public class ProfileController : Controller
 {
+    private static readonly object _nicknameFileLock = new();
     private readonly AppDbContext _db;
     private readonly IAccountService _accountService;
     private readonly IWebHostEnvironment _env;
@@ -79,6 +80,16 @@ public class ProfileController : Controller
     [ValidateAntiForgeryToken]
     public async Task<IActionResult> EditProfile(ProfileViewModel model)
     {
+        if (!ModelState.IsValid)
+        {
+            var firstError = ModelState.Values
+                .SelectMany(v => v.Errors)
+                .Select(e => e.ErrorMessage)
+                .FirstOrDefault(m => !string.IsNullOrWhiteSpace(m));
+            TempData["ErrorMessage"] = firstError ?? "Thông tin cá nhân chưa hợp lệ.";
+            return RedirectToAction(nameof(Index));
+        }
+
         var userId = User.GetUserId();
         var result = await _accountService.UpdateProfileAsync(userId, model);
         if (!result.Success || result.Data == null)
@@ -272,37 +283,58 @@ public class ProfileController : Controller
     [ValidateAntiForgeryToken]
     public IActionResult SaveNickname(Guid targetUserId, string? nickname, Guid? returnConvId = null)
     {
+        if (targetUserId == Guid.Empty)
+        {
+            TempData["ErrorMessage"] = "Người dùng không hợp lệ.";
+            return RedirectToAction("Index", "Home");
+        }
+
         var currentUserId = User.GetUserId();
+        var privateDir = Path.Combine(_env.ContentRootPath, "App_Data", "profiles");
+        Directory.CreateDirectory(privateDir);
+        var path = Path.Combine(privateDir, $"nicknames_{currentUserId:N}.json");
+
         var webRoot = string.IsNullOrWhiteSpace(_env.WebRootPath)
             ? Path.Combine(_env.ContentRootPath, "wwwroot")
             : _env.WebRootPath;
-        var dir = Path.Combine(webRoot, "uploads", "profiles");
-        Directory.CreateDirectory(dir);
-        var path = Path.Combine(dir, $"nicknames_{currentUserId:N}.json");
+        var legacyPath = Path.Combine(webRoot, "uploads", "profiles", $"nicknames_{currentUserId:N}.json");
 
-        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        if (System.IO.File.Exists(path))
+        lock (_nicknameFileLock)
         {
-            try
+            var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            var readPath = System.IO.File.Exists(path) ? path : legacyPath;
+            if (System.IO.File.Exists(readPath))
             {
-                map = JsonSerializer.Deserialize<Dictionary<string, string>>(System.IO.File.ReadAllText(path))
-                      ?? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                try
+                {
+                    map = JsonSerializer.Deserialize<Dictionary<string, string>>(System.IO.File.ReadAllText(readPath))
+                          ?? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                }
+                catch { }
             }
-            catch { }
-        }
 
-        if (string.IsNullOrWhiteSpace(nickname))
-        {
-            map.Remove(targetUserId.ToString());
-            TempData["SuccessMessage"] = "Đã khôi phục tên gốc.";
-        }
-        else
-        {
-            map[targetUserId.ToString()] = nickname.Trim();
-            TempData["SuccessMessage"] = "Đã đổi biệt danh thành \"" + nickname.Trim() + "\"!";
-        }
+            var cleanedNickname = nickname?.Trim();
+            if (string.IsNullOrWhiteSpace(cleanedNickname))
+            {
+                map.Remove(targetUserId.ToString());
+                TempData["SuccessMessage"] = "Đã khôi phục tên gốc.";
+            }
+            else
+            {
+                if (cleanedNickname.Length > 80)
+                {
+                    cleanedNickname = cleanedNickname[..80];
+                }
+                map[targetUserId.ToString()] = cleanedNickname;
+                TempData["SuccessMessage"] = "Đã đổi biệt danh thành \"" + cleanedNickname + "\"!";
+            }
 
-        System.IO.File.WriteAllText(path, JsonSerializer.Serialize(map));
+            System.IO.File.WriteAllText(path, JsonSerializer.Serialize(map));
+            if (System.IO.File.Exists(legacyPath))
+            {
+                try { System.IO.File.Delete(legacyPath); } catch { }
+            }
+        }
 
         if (returnConvId.HasValue && returnConvId.Value != Guid.Empty)
         {
