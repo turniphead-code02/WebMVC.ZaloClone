@@ -432,7 +432,7 @@ public class AccountService : IAccountService
             DisplayName = user.DisplayName,
             DateOfBirth = isOwnProfile ? await GetBirthDateAsync(user.Id) : null,
             AvatarUrl = user.AvatarUrl,
-            CoverUrl = GetCoverUrl(user.Id),
+            CoverUrl = await GetCoverUrlAsync(user.Id),
             Bio = user.Bio,
             Role = user.Role,
             CreatedAt = user.CreatedAt
@@ -590,42 +590,32 @@ public class AccountService : IAccountService
             return ApiResponse<string>.Fail("Không tìm thấy tài khoản.");
         }
 
-        var coverDir = GetCoverDirectory();
-        var fileName = $"cover_{userId:N}{ext}";
-        var fullPath = Path.Combine(coverDir, fileName);
-
         foreach (var existingExt in _allowedExtensions)
         {
+            var oldKey = $"uploads/covers/cover_{userId:N}{existingExt}";
             if (existingExt == ext) continue;
-            var oldPath = Path.Combine(coverDir, $"cover_{userId:N}{existingExt}");
-            if (File.Exists(oldPath))
-            {
-                File.Delete(oldPath);
-            }
+            await _fileStorageService.DeleteFileAsync(oldKey);
         }
 
-        await using (var stream = new FileStream(fullPath, FileMode.Create))
-        {
-            await coverFile.CopyToAsync(stream);
-        }
+        await using var ms = new MemoryStream();
+        await coverFile.CopyToAsync(ms);
+        var bytes = ms.ToArray();
+        var contentType = LocalFileStorageService.ResolveContentTypeFromExtension(ext);
+        var coverKey = $"uploads/covers/cover_{userId:N}{ext}";
+        await _fileStorageService.SaveBytesAsync(coverKey, bytes, contentType);
 
-        var url = $"/uploads/covers/{fileName}?v={DateTimeOffset.UtcNow.ToUnixTimeSeconds()}";
+        var url = $"/{coverKey}?v={DateTimeOffset.UtcNow.ToUnixTimeSeconds()}";
         return ApiResponse<string>.Ok(url, "Cập nhật ảnh bìa thành công!");
     }
 
-    public Task<ApiResponse> DeleteCoverAsync(Guid userId)
+    public async Task<ApiResponse> DeleteCoverAsync(Guid userId)
     {
-        var coverDir = GetCoverDirectory();
         foreach (var ext in _allowedExtensions)
         {
-            var path = Path.Combine(coverDir, $"cover_{userId:N}{ext}");
-            if (File.Exists(path))
-            {
-                File.Delete(path);
-            }
+            await _fileStorageService.DeleteFileAsync($"uploads/covers/cover_{userId:N}{ext}");
         }
 
-        return Task.FromResult(ApiResponse.Ok("Đã xóa ảnh bìa!"));
+        return ApiResponse.Ok("Đã xóa ảnh bìa!");
     }
 
     public async Task<ApiResponse<User>> ChangePasswordAsync(Guid userId, ChangePasswordViewModel model)
@@ -737,8 +727,20 @@ public class AccountService : IAccountService
         return dir;
     }
 
-    private string? GetCoverUrl(Guid userId)
+    private async Task<string?> GetCoverUrlAsync(Guid userId)
     {
+        var prefix = $"uploads/covers/cover_{userId:N}.";
+        var dbCover = await _db.StoredFiles
+            .AsNoTracking()
+            .Where(f => f.StorageKey.StartsWith(prefix))
+            .OrderByDescending(f => f.UpdatedAt)
+            .Select(f => new { f.StorageKey, f.UpdatedAt })
+            .FirstOrDefaultAsync();
+        if (dbCover != null)
+        {
+            return $"/{dbCover.StorageKey}?v={dbCover.UpdatedAt.ToUnixTimeSeconds()}";
+        }
+
         var dir = GetCoverDirectory();
         foreach (var ext in _allowedExtensions)
         {

@@ -19,6 +19,7 @@ public class AppDbContext : DbContext
     public DbSet<Message> Messages => Set<Message>();
     public DbSet<MessageAttachment> MessageAttachments => Set<MessageAttachment>();
     public DbSet<MessageReaction> MessageReactions => Set<MessageReaction>();
+    public DbSet<StoredFile> StoredFiles => Set<StoredFile>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -295,6 +296,20 @@ public class AppDbContext : DbContext
                   .WithMany()
                   .HasForeignKey(e => e.UserId)
                   .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        // 11. STORED FILES (Ảnh/tệp upload lưu bền vững trong PostgreSQL)
+        modelBuilder.Entity<StoredFile>(entity =>
+        {
+            entity.ToTable("stored_files");
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.StorageKey).HasMaxLength(500).IsRequired();
+            entity.Property(e => e.ContentType).HasMaxLength(150).IsRequired();
+            entity.Property(e => e.Data).IsRequired();
+
+            entity.HasIndex(e => e.StorageKey)
+                  .IsUnique()
+                  .HasDatabaseName("uq_stored_files_storage_key");
         });
     }
 }

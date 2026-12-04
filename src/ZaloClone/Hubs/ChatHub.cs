@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
 using ZaloClone.Data;
 using ZaloClone.Infrastructure;
+using ZaloClone.Models.Entities;
 using ZaloClone.Services.Chat;
 
 namespace ZaloClone.Hubs;
@@ -11,7 +12,18 @@ namespace ZaloClone.Hubs;
 [Authorize]
 public class ChatHub : Hub
 {
+    private sealed class ActiveCallSession
+    {
+        public Guid ConversationId { get; init; }
+        public Guid CallerId { get; init; }
+        public string CallerName { get; init; } = string.Empty;
+        public Guid? CalleeId { get; set; }
+        public DateTimeOffset StartedAt { get; init; }
+        public DateTimeOffset? AcceptedAt { get; set; }
+    }
+
     private static readonly ConcurrentDictionary<Guid, ConcurrentDictionary<string, byte>> _onlineUsers = new();
+    private static readonly ConcurrentDictionary<Guid, ActiveCallSession> _activeCalls = new();
     private static readonly object _presenceLock = new();
 
     private readonly AppDbContext _dbContext;
@@ -189,6 +201,31 @@ public class ChatHub : Hub
                 await _dbContext.Users
                     .Where(u => u.Id == userId)
                     .ExecuteUpdateAsync(s => s.SetProperty(u => u.LastActiveAt, now));
+
+                var activeCallConvIds = _activeCalls.Values
+                    .Where(c => c.CallerId == userId || c.CalleeId == userId)
+                    .Select(c => c.ConversationId)
+                    .Distinct()
+                    .ToList();
+
+                foreach (var convId in activeCallConvIds)
+                {
+                    if (_activeCalls.TryRemove(convId, out var session))
+                    {
+                        var callPeers = await GetAuthorizedPeerIdsAsync(convId, userId, checkBlock: false);
+                        if (callPeers.Count > 0)
+                        {
+                            await Clients.Groups(callPeers.Select(GetUserGroupName).ToList()).SendAsync("CallEnded", new
+                            {
+                                conversationId = convId,
+                                endedBy = userId
+                            });
+                        }
+
+                        var summary = BuildCallHistorySummary(session);
+                        await SaveAndBroadcastCallHistoryAsync(convId, summary);
+                    }
+                }
             }
 
             _logger.LogInformation("User {UserId} disconnected", userId);
@@ -300,11 +337,21 @@ public class ChatHub : Hub
         var peerIds = await GetAuthorizedPeerIdsAsync(conversationId, callerId);
         if (peerIds.Count == 0) return;
 
+        var callerName = Context.User.GetDisplayName();
+        _activeCalls[conversationId] = new ActiveCallSession
+        {
+            ConversationId = conversationId,
+            CallerId = callerId,
+            CallerName = callerName,
+            CalleeId = peerIds.Count == 1 ? peerIds[0] : null,
+            StartedAt = DateTimeOffset.UtcNow
+        };
+
         await Clients.Groups(peerIds.Select(GetUserGroupName).ToList()).SendAsync("IncomingCall", new
         {
             conversationId,
             callerId,
-            callerName = Context.User.GetDisplayName()
+            callerName
         });
     }
 
@@ -313,6 +360,32 @@ public class ChatHub : Hub
         var accepterId = Context.User.GetUserId();
         var peerIds = await GetAuthorizedPeerIdsAsync(conversationId, accepterId);
         if (!peerIds.Contains(callerId)) return;
+
+        if (_activeCalls.TryGetValue(conversationId, out var session))
+        {
+            lock (session)
+            {
+                session.CalleeId = accepterId;
+                session.AcceptedAt ??= DateTimeOffset.UtcNow;
+            }
+        }
+        else
+        {
+            var callerName = await _dbContext.Users.AsNoTracking()
+                .Where(u => u.Id == callerId)
+                .Select(u => u.DisplayName)
+                .FirstOrDefaultAsync();
+            var now = DateTimeOffset.UtcNow;
+            _activeCalls[conversationId] = new ActiveCallSession
+            {
+                ConversationId = conversationId,
+                CallerId = callerId,
+                CallerName = callerName ?? "Thành viên",
+                CalleeId = accepterId,
+                StartedAt = now,
+                AcceptedAt = now
+            };
+        }
 
         await Clients.Group(GetUserGroupName(callerId)).SendAsync("CallAccepted", new
         {
@@ -334,6 +407,11 @@ public class ChatHub : Hub
             rejecterId,
             reason = reason ?? "Người nhận đã từ chối cuộc gọi."
         });
+
+        if (_activeCalls.TryRemove(conversationId, out _))
+        {
+            await SaveAndBroadcastCallHistoryAsync(conversationId, "📞 Cuộc gọi thoại bị từ chối");
+        }
     }
 
     public async Task EndCall(Guid conversationId)
@@ -346,6 +424,87 @@ public class ChatHub : Hub
             {
                 conversationId,
                 endedBy = userId
+            });
+        }
+
+        if (_activeCalls.TryRemove(conversationId, out var session))
+        {
+            var summary = BuildCallHistorySummary(session);
+            await SaveAndBroadcastCallHistoryAsync(conversationId, summary);
+        }
+    }
+
+    private static string BuildCallHistorySummary(ActiveCallSession session)
+    {
+        if (session.AcceptedAt.HasValue)
+        {
+            var duration = DateTimeOffset.UtcNow - session.AcceptedAt.Value;
+            return $"📞 Cuộc gọi thoại đã kết thúc • {FormatCallDuration(duration)}";
+        }
+
+        return $"📞 Cuộc gọi nhỡ từ {session.CallerName}";
+    }
+
+    public static string FormatCallDuration(TimeSpan duration)
+    {
+        if (duration < TimeSpan.Zero)
+        {
+            duration = TimeSpan.Zero;
+        }
+
+        if (duration.TotalMinutes < 1)
+        {
+            var secs = Math.Max(1, (int)Math.Round(duration.TotalSeconds));
+            return $"{secs} giây";
+        }
+
+        if (duration.TotalHours < 1)
+        {
+            return $"{(int)duration.TotalMinutes} phút {duration.Seconds:D2} giây";
+        }
+
+        return $"{(int)duration.TotalHours} giờ {duration.Minutes:D2} phút {duration.Seconds:D2} giây";
+    }
+
+    private async Task SaveAndBroadcastCallHistoryAsync(Guid conversationId, string content)
+    {
+        var conv = await _dbContext.Conversations.FirstOrDefaultAsync(c => c.Id == conversationId);
+        if (conv == null) return;
+
+        var now = DateTimeOffset.UtcNow;
+        var sysMsg = new Message
+        {
+            Id = Guid.NewGuid(),
+            ConversationId = conversationId,
+            SenderId = null, // Bắt buộc NULL cho tin nhắn System (chk_message_sender_type)
+            Content = content,
+            MessageType = "System",
+            CreatedAt = now
+        };
+
+        _dbContext.Messages.Add(sysMsg);
+        conv.LastMessageId = sysMsg.Id;
+        conv.UpdatedAt = now;
+        await _dbContext.SaveChangesAsync();
+
+        var memberGroups = (await _dbContext.ConversationMembers
+                .Where(m => m.ConversationId == conversationId && m.LeftAt == null)
+                .Select(m => m.UserId)
+                .ToListAsync())
+            .Select(GetUserGroupName)
+            .ToList();
+
+        if (memberGroups.Count > 0)
+        {
+            await Clients.Groups(memberGroups).SendAsync("ReceiveMessage", new
+            {
+                id = sysMsg.Id,
+                conversationId,
+                senderId = (Guid?)null,
+                senderName = "Hệ thống",
+                content = sysMsg.Content,
+                messageType = "System",
+                createdAt = now.ToOffset(TimeSpan.FromHours(7)).ToString("HH:mm")
             });
         }
     }

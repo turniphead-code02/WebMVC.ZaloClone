@@ -236,6 +236,45 @@ app.MapControllerRoute(
 // Health check cho Render / Railway
 app.MapGet("/health", () => Results.Ok("OK")).AllowAnonymous();
 
+// Phục vụ ảnh public (avatar, cover, ảnh nhóm) lưu bền vững trong PostgreSQL (Render Free không có persistent disk)
+app.MapGet("/uploads/{**path}", async (string path, IFileStorageService storage, HttpContext ctx, CancellationToken ct) =>
+{
+    var normalized = (path ?? string.Empty).Replace('\\', '/').TrimStart('/');
+    if (string.IsNullOrWhiteSpace(normalized) || normalized.Contains("..", StringComparison.Ordinal))
+    {
+        return Results.NotFound();
+    }
+
+    var storageKey = $"uploads/{normalized}";
+    bool isAllowedPublicPrefix =
+        storageKey.StartsWith("uploads/avatars/", StringComparison.OrdinalIgnoreCase) ||
+        storageKey.StartsWith("uploads/groups/", StringComparison.OrdinalIgnoreCase) ||
+        storageKey.StartsWith("uploads/covers/", StringComparison.OrdinalIgnoreCase);
+    if (!isAllowedPublicPrefix)
+    {
+        return Results.NotFound();
+    }
+
+    var file = await storage.ReadFileAsync(storageKey, ct);
+    if (file == null)
+    {
+        return Results.NotFound();
+    }
+
+    bool isSafeImage =
+        file.ContentType.Equals("image/jpeg", StringComparison.OrdinalIgnoreCase) ||
+        file.ContentType.Equals("image/png", StringComparison.OrdinalIgnoreCase) ||
+        file.ContentType.Equals("image/webp", StringComparison.OrdinalIgnoreCase) ||
+        file.ContentType.Equals("image/gif", StringComparison.OrdinalIgnoreCase);
+    if (!isSafeImage)
+    {
+        return Results.NotFound();
+    }
+
+    ctx.Response.Headers.CacheControl = "public, max-age=604800";
+    return Results.File(file.Data, file.ContentType);
+}).AllowAnonymous();
+
 // Endpoint SignalR
 app.MapHub<ChatHub>("/chathub");
 app.MapHub<ChatHub>("/hubs/chat");

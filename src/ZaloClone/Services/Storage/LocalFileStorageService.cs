@@ -1,13 +1,19 @@
+using Microsoft.EntityFrameworkCore;
+using ZaloClone.Data;
+using ZaloClone.Models.Entities;
+
 namespace ZaloClone.Services.Storage;
 
 public class LocalFileStorageService : IFileStorageService
 {
+    private readonly AppDbContext _db;
     private readonly IWebHostEnvironment _environment;
     private readonly ILogger<LocalFileStorageService> _logger;
 
     private static readonly Dictionary<string, string[]> AllowedExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
         ["avatars"] = [".jpg", ".jpeg", ".png", ".webp"],
+        ["covers"] = [".jpg", ".jpeg", ".png", ".webp"],
         ["groups"] = [".jpg", ".jpeg", ".png", ".webp"],
         ["chat-images"] = [".jpg", ".jpeg", ".png", ".gif", ".webp"],
         ["chat-files"] = [".pdf", ".docx", ".xlsx", ".pptx", ".zip", ".txt"]
@@ -16,13 +22,18 @@ public class LocalFileStorageService : IFileStorageService
     private static readonly Dictionary<string, long> MaxFileSizes = new(StringComparer.OrdinalIgnoreCase)
     {
         ["avatars"] = 5 * 1024 * 1024,      // 5 MB
+        ["covers"] = 5 * 1024 * 1024,       // 5 MB
         ["groups"] = 5 * 1024 * 1024,       // 5 MB
         ["chat-images"] = 10 * 1024 * 1024, // 10 MB
         ["chat-files"] = 50 * 1024 * 1024   // 50 MB
     };
 
-    public LocalFileStorageService(IWebHostEnvironment environment, ILogger<LocalFileStorageService> logger)
+    public LocalFileStorageService(
+        AppDbContext db,
+        IWebHostEnvironment environment,
+        ILogger<LocalFileStorageService> logger)
     {
+        _db = db;
         _environment = environment;
         _logger = logger;
     }
@@ -42,7 +53,7 @@ public class LocalFileStorageService : IFileStorageService
 
         if (file.Length > GetMaxSizeBytes(category))
         {
-            throw new InvalidOperationException($"Kích thước tệp vượt quá giới hạn tối đa cho phép.");
+            throw new InvalidOperationException("Kích thước tệp vượt quá giới hạn tối đa cho phép.");
         }
 
         var now = DateTime.UtcNow;
@@ -50,44 +61,98 @@ public class LocalFileStorageService : IFileStorageService
                               || category.Equals("chat-files", StringComparison.OrdinalIgnoreCase);
 
         var uniqueFileName = $"{Guid.NewGuid():N}{ext}";
-        string storageKey;
-        string physicalDir;
+        string storageKey = isPrivateChatFile
+            ? $"private/{category}/{now:yyyy}/{now:MM}/{uniqueFileName}"
+            : $"uploads/{category}/{now:yyyy}/{now:MM}/{uniqueFileName}";
 
-        if (isPrivateChatFile)
+        await using var ms = new MemoryStream();
+        await file.CopyToAsync(ms, cancellationToken);
+        var data = ms.ToArray();
+        var contentType = ResolveContentTypeFromExtension(ext);
+
+        await SaveBytesAsync(storageKey, data, contentType, cancellationToken);
+
+        _logger.LogInformation("Saved file {FileName} ({SizeBytes} bytes) to PostgreSQL key {StorageKey}", file.FileName, data.LongLength, storageKey);
+        return storageKey;
+    }
+
+    public async Task SaveBytesAsync(string storageKey, byte[] data, string contentType, CancellationToken cancellationToken = default)
+    {
+        var cleanKey = NormalizeStorageKey(storageKey);
+        if (string.IsNullOrEmpty(cleanKey))
         {
-            var relativeDir = Path.Combine("App_Data", "uploads", category, now.ToString("yyyy"), now.ToString("MM"));
-            physicalDir = Path.Combine(_environment.ContentRootPath, relativeDir);
-            storageKey = $"private/{category}/{now:yyyy}/{now:MM}/{uniqueFileName}";
+            throw new ArgumentException("Storage key không hợp lệ.", nameof(storageKey));
+        }
+
+        var resolvedContentType = string.IsNullOrWhiteSpace(contentType)
+            ? ResolveContentTypeFromExtension(Path.GetExtension(cleanKey))
+            : contentType.Trim();
+        var now = DateTimeOffset.UtcNow;
+
+        var existing = await _db.StoredFiles.FirstOrDefaultAsync(f => f.StorageKey == cleanKey, cancellationToken);
+        if (existing != null)
+        {
+            existing.Data = data;
+            existing.ContentType = resolvedContentType;
+            existing.SizeBytes = data.LongLength;
+            existing.UpdatedAt = now;
         }
         else
         {
-            var relativeDir = Path.Combine("uploads", category, now.ToString("yyyy"), now.ToString("MM"));
-            physicalDir = Path.Combine(_environment.WebRootPath, relativeDir);
-            storageKey = $"uploads/{category}/{now:yyyy}/{now:MM}/{uniqueFileName}";
+            _db.StoredFiles.Add(new StoredFile
+            {
+                StorageKey = cleanKey,
+                ContentType = resolvedContentType,
+                Data = data,
+                SizeBytes = data.LongLength,
+                CreatedAt = now,
+                UpdatedAt = now
+            });
         }
 
-        if (!Directory.Exists(physicalDir))
+        await _db.SaveChangesAsync(cancellationToken);
+    }
+
+    public async Task<StoredFilePayload?> ReadFileAsync(string storageKey, CancellationToken cancellationToken = default)
+    {
+        var cleanKey = NormalizeStorageKey(storageKey);
+        if (string.IsNullOrEmpty(cleanKey))
         {
-            Directory.CreateDirectory(physicalDir);
+            return null;
         }
 
-        var physicalPath = Path.Combine(physicalDir, uniqueFileName);
+        var stored = await _db.StoredFiles
+            .AsNoTracking()
+            .Where(f => f.StorageKey == cleanKey)
+            .Select(f => new StoredFilePayload(f.Data, f.ContentType, f.UpdatedAt))
+            .FirstOrDefaultAsync(cancellationToken);
 
-        await using var stream = new FileStream(physicalPath, FileMode.Create);
-        await file.CopyToAsync(stream, cancellationToken);
+        if (stored != null)
+        {
+            return stored;
+        }
 
-        _logger.LogInformation("Saved file {FileName} to {StorageKey}", file.FileName, storageKey);
-        return storageKey;
+        // Fallback đọc từ ổ đĩa cho dữ liệu cũ ở local hoặc file mẫu Development
+        var physicalPath = GetPhysicalPath(cleanKey);
+        if (!string.IsNullOrEmpty(physicalPath) && File.Exists(physicalPath))
+        {
+            var bytes = await File.ReadAllBytesAsync(physicalPath, cancellationToken);
+            var contentType = ResolveContentTypeFromExtension(Path.GetExtension(physicalPath));
+            var lastWrite = new DateTimeOffset(File.GetLastWriteTimeUtc(physicalPath), TimeSpan.Zero);
+            return new StoredFilePayload(bytes, contentType, lastWrite);
+        }
+
+        return null;
     }
 
     public string GetPhysicalPath(string storageKey)
     {
-        if (string.IsNullOrWhiteSpace(storageKey))
+        var cleanKey = NormalizeStorageKey(storageKey);
+        if (string.IsNullOrEmpty(cleanKey))
         {
             return string.Empty;
         }
 
-        var cleanKey = storageKey.Replace('\\', '/').TrimStart('/');
         string rootDir;
         string candidatePath;
 
@@ -105,7 +170,10 @@ public class LocalFileStorageService : IFileStorageService
         }
         else
         {
-            rootDir = Path.GetFullPath(_environment.WebRootPath);
+            var webRoot = string.IsNullOrWhiteSpace(_environment.WebRootPath)
+                ? Path.Combine(_environment.ContentRootPath, "wwwroot")
+                : _environment.WebRootPath;
+            rootDir = Path.GetFullPath(webRoot);
             var normalizedKey = cleanKey.Replace('/', Path.DirectorySeparatorChar);
             candidatePath = Path.GetFullPath(Path.Combine(rootDir, normalizedKey));
         }
@@ -119,22 +187,24 @@ public class LocalFileStorageService : IFileStorageService
             : string.Empty;
     }
 
-    public Task DeleteFileAsync(string storageKey, CancellationToken cancellationToken = default)
+    public async Task DeleteFileAsync(string storageKey, CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(storageKey))
+        var cleanKey = NormalizeStorageKey(storageKey);
+        if (string.IsNullOrEmpty(cleanKey))
         {
-            return Task.CompletedTask;
+            return;
         }
 
-        var physicalPath = GetPhysicalPath(storageKey);
+        await _db.StoredFiles
+            .Where(f => f.StorageKey == cleanKey)
+            .ExecuteDeleteAsync(cancellationToken);
 
+        var physicalPath = GetPhysicalPath(cleanKey);
         if (!string.IsNullOrEmpty(physicalPath) && File.Exists(physicalPath))
         {
             File.Delete(physicalPath);
-            _logger.LogInformation("Deleted file at {PhysicalPath}", physicalPath);
+            _logger.LogInformation("Deleted legacy physical file at {PhysicalPath}", physicalPath);
         }
-
-        return Task.CompletedTask;
     }
 
     public string GetRelativeUrl(string storageKey)
@@ -167,5 +237,39 @@ public class LocalFileStorageService : IFileStorageService
 
         return 10 * 1024 * 1024; // Mặc định 10MB
     }
-}
 
+    public static string ResolveContentTypeFromExtension(string? ext)
+    {
+        return (ext ?? string.Empty).ToLowerInvariant() switch
+        {
+            ".jpg" or ".jpeg" => "image/jpeg",
+            ".png" => "image/png",
+            ".gif" => "image/gif",
+            ".webp" => "image/webp",
+            ".pdf" => "application/pdf",
+            ".txt" => "text/plain",
+            ".zip" => "application/zip",
+            ".docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            ".xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            ".pptx" => "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+            _ => "application/octet-stream"
+        };
+    }
+
+    private static string NormalizeStorageKey(string storageKey)
+    {
+        if (string.IsNullOrWhiteSpace(storageKey))
+        {
+            return string.Empty;
+        }
+
+        var clean = storageKey.Replace('\\', '/').TrimStart('/');
+        var qIdx = clean.IndexOf('?');
+        if (qIdx >= 0)
+        {
+            clean = clean[..qIdx];
+        }
+
+        return clean;
+    }
+}

@@ -800,7 +800,11 @@ document.addEventListener("DOMContentLoaded", function () {
             const sysRow = document.createElement("div");
             sysRow.className = "msg-row justify-content-center align-self-center my-1";
             if (msg.id) sysRow.dataset.messageId = msg.id;
-            sysRow.innerHTML = `<div class="px-3 py-1 rounded-pill bg-light border text-muted small">${escapeHtml(msg.content || "")}</div>`;
+            const rawText = msg.content || "";
+            const isCallLog = rawText.startsWith("📞") && msg.formattedTime;
+            sysRow.innerHTML = isCallLog
+                ? `<div class="px-3 py-1 rounded-pill bg-light border text-muted small d-inline-flex align-items-center gap-2"><span>${escapeHtml(rawText)}</span><span class="opacity-75" style="font-size: 0.72rem;">${escapeHtml(msg.formattedTime)}</span></div>`
+                : `<div class="px-3 py-1 rounded-pill bg-light border text-muted small">${escapeHtml(rawText)}</div>`;
             return sysRow;
         }
 

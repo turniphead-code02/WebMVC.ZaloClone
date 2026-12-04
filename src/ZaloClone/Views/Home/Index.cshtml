@@ -256,6 +256,23 @@
 					{
 						@foreach (var msg in activeConv.Messages)
 						{
+							if (msg.MessageType == "System")
+							{
+								<div class="msg-row justify-content-center align-self-center my-1" data-message-id="@msg.Id">
+									@if (!string.IsNullOrEmpty(msg.Content) && msg.Content.StartsWith("📞") && !string.IsNullOrEmpty(msg.FormattedTime))
+									{
+										<div class="px-3 py-1 rounded-pill bg-light border text-muted small d-inline-flex align-items-center gap-2">
+											<span>@msg.Content</span>
+											<span class="opacity-75" style="font-size: 0.72rem;">@msg.FormattedTime</span>
+										</div>
+									}
+									else
+									{
+										<div class="px-3 py-1 rounded-pill bg-light border text-muted small">@msg.Content</div>
+									}
+								</div>
+								continue;
+							}
 							var msgInitial = !string.IsNullOrEmpty(msg.SenderName) ? msg.SenderName.Substring(0, 1) : "U";
 							var senderProfileUrl = msg.SenderId != Guid.Empty ? $"/Profile?id={msg.SenderId}" : "";
 							<div class="msg-row @(msg.IsSelf ? "outgoing" : "incoming")">

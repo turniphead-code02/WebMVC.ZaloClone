@@ -54,8 +54,8 @@ public class ChatController : Controller
             return NotFound("Tệp không tồn tại hoặc đã bị thu hồi.");
         }
 
-        var physicalPath = _storageService.GetPhysicalPath(attachment.StorageKey);
-        if (string.IsNullOrEmpty(physicalPath) || !System.IO.File.Exists(physicalPath))
+        var stored = await _storageService.ReadFileAsync(attachment.StorageKey, HttpContext.RequestAborted);
+        if (stored == null)
         {
             return NotFound("Không tìm thấy tệp trên máy chủ.");
         }
@@ -63,7 +63,7 @@ public class ChatController : Controller
         var contentType = !string.IsNullOrWhiteSpace(attachment.FileType) &&
                           System.Net.Http.Headers.MediaTypeHeaderValue.TryParse(attachment.FileType, out _)
             ? attachment.FileType
-            : "application/octet-stream";
+            : stored.ContentType;
 
         var isSafeInlineImage = inline && (
             contentType.Equals("image/jpeg", StringComparison.OrdinalIgnoreCase) ||
@@ -72,8 +72,8 @@ public class ChatController : Controller
             contentType.Equals("image/webp", StringComparison.OrdinalIgnoreCase));
 
         return isSafeInlineImage
-            ? PhysicalFile(physicalPath, contentType, enableRangeProcessing: true)
-            : PhysicalFile(physicalPath, contentType, attachment.FileName, enableRangeProcessing: true);
+            ? File(stored.Data, contentType, enableRangeProcessing: true)
+            : File(stored.Data, contentType, attachment.FileName, enableRangeProcessing: true);
     }
 
     [HttpGet]
