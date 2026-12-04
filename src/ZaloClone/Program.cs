@@ -114,6 +114,8 @@ builder.Services.AddScoped<IGroupService, GroupService>();
 builder.Services.AddSignalR();
 
 // 5. Rate Limiting chống brute-force + MVC Views & Controllers + Giới hạn upload file 55 MB
+// Cho phép chỉnh qua cấu hình (mặc định 60 lần/phút); bộ test tự động nâng lên để không bị 429
+var authPermitLimit = builder.Configuration.GetValue("RateLimiting:AuthPermitLimit", 60);
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
@@ -122,7 +124,7 @@ builder.Services.AddRateLimiter(options =>
             partitionKey: context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
             factory: _ => new System.Threading.RateLimiting.FixedWindowRateLimiterOptions
             {
-                PermitLimit = 60,
+                PermitLimit = authPermitLimit,
                 Window = TimeSpan.FromMinutes(1),
                 QueueLimit = 0
             }));

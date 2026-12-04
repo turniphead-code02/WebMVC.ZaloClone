@@ -19,6 +19,8 @@ public sealed class ZaloAppFactory : WebApplicationFactory<Program>, IAsyncLifet
     {
         builder.UseEnvironment("Testing");
         builder.UseSetting("ConnectionStrings:Default", _db.GetConnectionString());
+        // Bộ test đăng nhập nhiều lần trong 1 phút từ cùng 1 IP: nâng giới hạn chống brute-force
+        builder.UseSetting("RateLimiting:AuthPermitLimit", "10000");
     }
 
     public async Task InitializeAsync()
