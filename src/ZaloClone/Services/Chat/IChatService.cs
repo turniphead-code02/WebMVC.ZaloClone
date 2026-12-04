@@ -15,6 +15,16 @@ public class ChatMessageDetailDto : MessageDto
     public bool IsPinned { get; set; }
 }
 
+/// <summary>
+/// Một trang tin nhắn. Khai báo đúng kiểu ChatMessageDetailDto để System.Text.Json
+/// không bỏ mất isPinned / replyTo* khi trả JSON (issue #14).
+/// </summary>
+public class MessagePageResultDto
+{
+    public List<ChatMessageDetailDto> Messages { get; set; } = new();
+    public bool HasMore { get; set; }
+}
+
 public interface IChatService
 {
     Task<ApiResponse<List<MessageDto>>> GetMessagesAsync(Guid conversationId, Guid userId, int skip = 0, int take = 50);

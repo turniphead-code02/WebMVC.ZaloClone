@@ -54,12 +54,6 @@ public class MessageDto
     public List<AttachmentDto> Attachments { get; set; } = new();
 }
 
-public class MessagePageResultDto
-{
-    public List<MessageDto> Messages { get; set; } = new();
-    public bool HasMore { get; set; }
-}
-
 public class MemberDto
 {
     public Guid UserId { get; set; }

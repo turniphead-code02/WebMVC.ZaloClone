@@ -172,7 +172,6 @@ public class ChatService : IChatService
                 ? new List<AttachmentDto>()
                 : m.Attachments.OrderBy(a => a.CreatedAt).Select(MapAttachmentDto).ToList()
         })
-        .Cast<MessageDto>()
         .ToList();
 
         return ApiResponse<MessagePageResultDto>.Ok(new MessagePageResultDto
