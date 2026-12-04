@@ -191,7 +191,17 @@ Code liên quan: `Controllers/GroupController.cs`, `Services/Group/GroupService.
 
 ### 8. Quản trị (ADM) — Đ.Long
 
-_P.Long soạn._
+Code liên quan: `Controllers/AdminController.cs`, `Views/Admin/`.
+
+| ID | Tình huống | Tiền điều kiện | Các bước | Mong đợi | Kết quả | Issue |
+|---|---|---|---|---|---|---|
+| ADM-01 | User thường vào trang Admin | Đăng nhập user thường | Mở `/Admin/Admin`, `/Admin/ManageGroups` | Trang Từ chối truy cập | ✅ Pass (tự động) | |
+| ADM-02 | User thường gọi API khóa | Như ADM-01 | Gọi `POST /Admin/ToggleLock` | Bị chặn, tài khoản kia không đổi | ✅ Pass (tự động) | |
+| ADM-03 | Khóa / mở khóa | B đang đăng nhập | Admin khóa B → B tải lại trang → B đăng nhập lại → Admin mở khóa → B đăng nhập | Bị đẩy ra trang đăng nhập, đăng nhập lại báo bị khóa; mở khóa thì vào lại được | ✅ Pass (tự động) | |
+| ADM-04 | Xóa mềm / khôi phục | Có user B | Admin xóa B → B đăng nhập → Admin khôi phục → B đăng nhập | Bị từ chối khi đã xóa, dữ liệu vẫn còn; khôi phục thì vào lại được. **Trước khi sửa, xóa mềm lỗi 500** vì không gán `deleted_at` (#38) | ✅ Pass (tự động) | |
+| ADM-05 | Khóa tài khoản Admin khác | Có 2 Admin | Admin 1 khóa Admin 2 | Không khóa được | ✅ Pass (tự động) | |
+| ADM-06 | Danh sách nhóm | Đăng nhập Admin | Mở `/Admin/ManageGroups`, tìm kiếm, lọc | Hiện các nhóm đang hoạt động, tìm/lọc đúng | ✅ Pass (tự động, phần danh sách) | |
+| ADM-07 | Bị khóa khi đang mở chat | B đang mở khung chat, **không thao tác** | Admin khóa B | B bị đăng xuất ngay. **Hiện server gửi `ForceLogout` nhưng `chat.js` không xử lý**, B chỉ bị đẩy ra khi tải lại trang; mở khóa cũng gửi nhầm `ForceLogout` | ❌ Fail | #44 |
 
 ---
 
