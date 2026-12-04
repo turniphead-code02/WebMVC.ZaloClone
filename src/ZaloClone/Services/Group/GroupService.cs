@@ -128,7 +128,7 @@ public class GroupService : IGroupService
         {
             Id = Guid.NewGuid(),
             ConversationId = group.Id,
-            SenderId = creatorId,
+            SenderId = null, // tin hệ thống: DB bắt buộc sender_id NULL (chk_message_sender_type)
             Content = $"{creator.DisplayName} đã tạo nhóm \"{group.Title}\"",
             MessageType = "System",
             CreatedAt = now
@@ -249,7 +249,7 @@ public class GroupService : IGroupService
         {
             Id = Guid.NewGuid(),
             ConversationId = groupId,
-            SenderId = actorId,
+            SenderId = null, // tin hệ thống: DB bắt buộc sender_id NULL (chk_message_sender_type)
             Content = $"{actor?.DisplayName ?? "Thành viên"} đã thêm {names} vào nhóm.",
             MessageType = "System",
             CreatedAt = now
@@ -323,7 +323,7 @@ public class GroupService : IGroupService
         {
             Id = Guid.NewGuid(),
             ConversationId = groupId,
-            SenderId = actorId,
+            SenderId = null, // tin hệ thống: DB bắt buộc sender_id NULL (chk_message_sender_type)
             Content = $"{targetMember.User.DisplayName} đã bị xóa khỏi nhóm.",
             MessageType = "System",
             CreatedAt = DateTimeOffset.UtcNow
@@ -406,7 +406,7 @@ public class GroupService : IGroupService
         {
             Id = Guid.NewGuid(),
             ConversationId = groupId,
-            SenderId = memberId,
+            SenderId = null, // tin hệ thống: DB bắt buộc sender_id NULL (chk_message_sender_type)
             Content = $"{member.User.DisplayName} đã rời khỏi nhóm.",
             MessageType = "System",
             CreatedAt = now
@@ -422,7 +422,7 @@ public class GroupService : IGroupService
             {
                 Id = Guid.NewGuid(),
                 ConversationId = groupId,
-                SenderId = promotedMember.UserId,
+                SenderId = null, // tin hệ thống: DB bắt buộc sender_id NULL (chk_message_sender_type)
                 Content = $"{promotedMember.User.DisplayName} đã trở thành trưởng nhóm.",
                 MessageType = "System",
                 CreatedAt = now.AddSeconds(1)
@@ -504,7 +504,7 @@ public class GroupService : IGroupService
         {
             Id = Guid.NewGuid(),
             ConversationId = groupId,
-            SenderId = actorId,
+            SenderId = null, // tin hệ thống: DB bắt buộc sender_id NULL (chk_message_sender_type)
             Content = $"{actor?.DisplayName ?? "Trưởng nhóm"} đã giải tán nhóm.",
             MessageType = "System",
             CreatedAt = now
