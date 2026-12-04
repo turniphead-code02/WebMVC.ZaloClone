@@ -813,7 +813,7 @@ document.addEventListener("DOMContentLoaded", function () {
         try {
             const res = await fetch("/Chat/TogglePinMessage", {
                 method: "POST",
-                headers: { "Content-Type": "application/json" },
+                headers: { "Content-Type": "application/json", "RequestVerificationToken": getAntiForgeryToken() },
                 body: JSON.stringify({ messageId: messageId })
             });
             const data = await res.json();
@@ -833,7 +833,7 @@ document.addEventListener("DOMContentLoaded", function () {
         try {
             const res = await fetch("/Chat/RecallMessage", {
                 method: "POST",
-                headers: { "Content-Type": "application/json" },
+                headers: { "Content-Type": "application/json", "RequestVerificationToken": getAntiForgeryToken() },
                 body: JSON.stringify({ messageId: messageId })
             });
             const data = await res.json();
@@ -864,7 +864,7 @@ document.addEventListener("DOMContentLoaded", function () {
         try {
             const res = await fetch("/Chat/SendMessage", {
                 method: "POST",
-                headers: { "Content-Type": "application/json" },
+                headers: { "Content-Type": "application/json", "RequestVerificationToken": getAntiForgeryToken() },
                 body: JSON.stringify({
                     conversationId: activeConvId,
                     content: content,
@@ -949,6 +949,7 @@ document.addEventListener("DOMContentLoaded", function () {
             try {
                 const res = await fetch("/Chat/UploadFile", {
                     method: "POST",
+                    headers: { "RequestVerificationToken": getAntiForgeryToken() },
                     body: formData
                 });
                 const data = await res.json();

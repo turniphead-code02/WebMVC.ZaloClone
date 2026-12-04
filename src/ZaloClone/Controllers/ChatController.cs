@@ -83,6 +83,7 @@ public class ChatController : Controller
     }
 
     [HttpPost]
+    [ValidateAntiForgeryToken] // Issue #27
     public async Task<IActionResult> SendMessage([FromBody] SendMessageDto dto)
     {
         var userId = User.GetUserId();
@@ -100,6 +101,7 @@ public class ChatController : Controller
     }
 
     [HttpPost]
+    [ValidateAntiForgeryToken]
     public async Task<IActionResult> UploadFile(Guid conversationId, IFormFile file, Guid? replyToId = null)
     {
         var userId = User.GetUserId();
@@ -117,6 +119,7 @@ public class ChatController : Controller
     }
 
     [HttpPost]
+    [ValidateAntiForgeryToken]
     public async Task<IActionResult> RecallMessage([FromBody] RecallMessageDto dto)
     {
         var userId = User.GetUserId();
@@ -134,6 +137,7 @@ public class ChatController : Controller
     }
 
     [HttpPost]
+    [ValidateAntiForgeryToken]
     public async Task<IActionResult> TogglePinMessage([FromBody] PinMessageDto dto)
     {
         var userId = User.GetUserId();

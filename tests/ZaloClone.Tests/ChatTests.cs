@@ -56,9 +56,11 @@ public class ChatTests(ZaloAppFactory factory)
         });
         var client = await LoginAsync(factory, "user1@zalo.local");
 
-        var response = await client.PostAsJsonAsync("/Chat/RecallMessage", new { messageId });
+        var response = await PostJsonWithTokenAsync(client, "/Chat/RecallMessage", new { messageId });
+        var body = await response.Content.ReadAsStringAsync();
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Contains("\"success\":false", body); // bị chặn bởi logic nghiệp vụ, không phải do thiếu token
     }
 
     [Fact(DisplayName = "CHAT-16 Không gửi được tin vào hội thoại mình không tham gia")]
@@ -67,9 +69,33 @@ public class ChatTests(ZaloAppFactory factory)
         var conversationId = await CreateConversationAsync(User1Id, User2Id);
         var outsider = await LoginAsync(factory, "user3@zalo.local");
 
-        var response = await outsider.PostAsJsonAsync("/Chat/SendMessage", new { conversationId, content = "xâm nhập" });
+        var response = await PostJsonWithTokenAsync(outsider, "/Chat/SendMessage", new { conversationId, content = "xâm nhập" });
+        var body = await response.Content.ReadAsStringAsync();
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Contains("\"success\":false", body);
+    }
+
+    [Theory(DisplayName = "CHAT-CSRF POST chat thiếu antiforgery token thì bị từ chối")]
+    [InlineData("/Chat/SendMessage")]
+    [InlineData("/Chat/RecallMessage")]
+    [InlineData("/Chat/TogglePinMessage")]
+    public async Task ChatPost_WithoutToken_IsRejected(string url)
+    {
+        var conversationId = await CreateConversationAsync(User1Id, User2Id);
+        Guid messageId = Guid.Empty;
+        await factory.WithDbAsync(db =>
+        {
+            messageId = db.Messages.Single(m => m.ConversationId == conversationId).Id;
+            return Task.CompletedTask;
+        });
+        var client = await LoginAsync(factory, "user1@zalo.local");
+
+        var response = await client.PostAsJsonAsync(url, new { conversationId, content = "csrf", messageId });
+        var body = await response.Content.ReadAsStringAsync();
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.DoesNotContain("\"success\"", body);
     }
 
     [Fact(DisplayName = "CHAT-15 Không đọc được tin nhắn của hội thoại mình không tham gia")]
