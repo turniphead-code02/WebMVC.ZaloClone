@@ -190,6 +190,11 @@ WebMVC.Zalo/                       # Thư mục gốc repo
 | `FriendRequestReceived` | Server → Client | Đối tượng lời mời kết bạn | Cặp 2 |
 | `FriendshipChanged` | Server → Client | `{ userId, action: "accepted"\|"removed"\|"blocked" }` | Cặp 2 |
 | `ForceLogout` | Server → Client | `{ reason: "Tài khoản của bạn đã bị khóa" }` | Cặp 1, 4 |
+| `MessageSeen` | Server → Client | `{ conversationId, userId, lastMessageId, seenAt }` | Cặp 3 |
+| `MessageRecalled` | Server → Client | `{ messageId, conversationId }` | Cặp 3 |
+| `MessagePinned` | Server → Client | `{ conversationId, messageId, isPinned, senderName, content, pinnedByName }` | Cặp 3 |
+| `GroupCreated` | Server → Client | `{ groupId, title, avatarUrl, lastMessage }` | Cặp 4 |
+| `GroupDisbanded` | Server → Client | `{ conversationId }` | Cặp 4 |
 | `MemberRemoved` | Server → Client | `{ conversationId, title }` (gửi riêng cho người bị xóa) | Cặp 4 |
 | `GroupOwnerChanged` | Server → Client | `{ conversationId, newOwnerId }` | Cặp 4 |
 
