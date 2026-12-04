@@ -143,6 +143,8 @@ public class AdminController : Controller
         if (user != null && user.Role != "Admin")
         {
             user.IsDeleted = !user.IsDeleted;
+            // DB ràng buộc chk_soft_delete: đã xóa thì phải có deleted_at, khôi phục thì xóa deleted_at
+            user.DeletedAt = user.IsDeleted ? DateTimeOffset.UtcNow : null;
             user.UpdatedAt = DateTimeOffset.UtcNow;
             await _context.SaveChangesAsync();
 
