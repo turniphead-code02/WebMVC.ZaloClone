@@ -135,6 +135,27 @@ public class ChatTests(ZaloAppFactory factory)
         Assert.Equal("Tin 1", messages[1].GetProperty("replyToContent").GetString());
     }
 
+    [Fact(DisplayName = "CHAT-27 Tin ghim cũ hơn trang đầu vẫn được trả trong pinnedMessage")]
+    public async Task Messages_PinnedOutsideFirstPage_IsReturned()
+    {
+        var conversationId = await CreateConversationAsync(User1Id, User2Id, messageCount: 40);
+        await factory.WithDbAsync(async db =>
+        {
+            var oldest = db.Messages.Where(m => m.ConversationId == conversationId).OrderBy(m => m.CreatedAt).First();
+            oldest.IsPinned = true;
+            oldest.PinnedAt = DateTimeOffset.UtcNow;
+            oldest.PinnedById = User1Id;
+            await db.SaveChangesAsync();
+        });
+        var client = await LoginAsync(factory, "user1@zalo.local");
+
+        var json = await client.GetFromJsonAsync<JsonElement>($"/Chat/Messages?conversationId={conversationId}&take=30");
+        var data = json.GetProperty("data");
+
+        Assert.DoesNotContain(data.GetProperty("messages").EnumerateArray(), m => m.GetProperty("content").GetString() == "Tin 1");
+        Assert.Equal("Tin 1", data.GetProperty("pinnedMessage").GetProperty("content").GetString());
+    }
+
     [Fact(DisplayName = "CHAT-26 Tải tin cũ hơn theo mốc trả đúng trang và hasMore")]
     public async Task Messages_Before_ReturnsOlderPage()
     {

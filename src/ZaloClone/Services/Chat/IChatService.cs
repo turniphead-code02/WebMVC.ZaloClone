@@ -23,6 +23,16 @@ public class MessagePageResultDto
 {
     public List<ChatMessageDetailDto> Messages { get; set; } = new();
     public bool HasMore { get; set; }
+
+    /// <summary>Tin đang ghim của hội thoại (kể cả khi nằm ngoài trang đã tải). Chỉ trả ở trang đầu (before = null).</summary>
+    public PinnedMessageDto? PinnedMessage { get; set; }
+}
+
+public class PinnedMessageDto
+{
+    public Guid MessageId { get; set; }
+    public string SenderName { get; set; } = string.Empty;
+    public string Content { get; set; } = string.Empty;
 }
 
 public interface IChatService

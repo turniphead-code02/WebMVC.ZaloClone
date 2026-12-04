@@ -177,8 +177,14 @@ document.addEventListener("DOMContentLoaded", function () {
         }
     }
 
-    function scrollToMessage(messageId) {
-        const target = document.querySelector(`.msg-row[data-message-id="${messageId}"]`);
+    async function scrollToMessage(messageId) {
+        let target = document.querySelector(`.msg-row[data-message-id="${messageId}"]`);
+
+        // Tin (ví dụ tin đang ghim) có thể chưa được tải: tải thêm trang cũ cho tới khi gặp (#32)
+        for (let i = 0; !target && hasMoreMessages && i < 20; i++) {
+            await loadOlderMessages();
+            target = document.querySelector(`.msg-row[data-message-id="${messageId}"]`);
+        }
         if (!target) return;
 
         target.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -385,7 +391,7 @@ document.addEventListener("DOMContentLoaded", function () {
             if (msgData.success && msgData.data) {
                 const pageMessages = Array.isArray(msgData.data) ? msgData.data : (msgData.data.messages || []);
                 hasMoreMessages = Array.isArray(msgData.data) ? false : !!msgData.data.hasMore;
-                renderMessagesList(pageMessages);
+                renderMessagesList(pageMessages, msgData.data.pinnedMessage || null);
                 await restoreMessageSeen(convId);
             }
             if (attData.success) {
@@ -485,12 +491,12 @@ document.addEventListener("DOMContentLoaded", function () {
         chatStream.prepend(fragment);
     }
 
-    function renderMessagesList(messages) {
+    function renderMessagesList(messages, serverPinned = null) {
         if (!chatStream) return;
         chatStream.innerHTML = "";
 
         if (!messages || messages.length === 0) {
-            updatePinnedBanner(null);
+            updatePinnedBanner(serverPinned);
             chatStream.innerHTML = `<div class="text-center text-muted py-5">Chưa có tin nhắn nào. Hãy gửi lời chào nhé! 👋</div>`;
             return;
         }
@@ -529,7 +535,8 @@ document.addEventListener("DOMContentLoaded", function () {
             chatStream.appendChild(row);
         });
 
-        updatePinnedBanner(pinnedMsg);
+        // Tin ghim có thể cũ hơn trang đang tải (#32): ưu tiên dữ liệu server trả về
+        updatePinnedBanner(serverPinned || pinnedMsg);
         chatStream.scrollTop = chatStream.scrollHeight;
     }
     

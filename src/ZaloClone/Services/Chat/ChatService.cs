@@ -174,10 +174,27 @@ public class ChatService : IChatService
         })
         .ToList();
 
+        PinnedMessageDto? pinned = null;
+        if (!before.HasValue)
+        {
+            pinned = await _context.Messages
+                .AsNoTracking()
+                .Where(m => m.ConversationId == conversationId && m.IsPinned && !m.IsRecalled)
+                .OrderByDescending(m => m.PinnedAt)
+                .Select(m => new PinnedMessageDto
+                {
+                    MessageId = m.Id,
+                    SenderName = m.Sender != null ? m.Sender.DisplayName : "Hệ thống",
+                    Content = m.Content ?? ""
+                })
+                .FirstOrDefaultAsync();
+        }
+
         return ApiResponse<MessagePageResultDto>.Ok(new MessagePageResultDto
         {
             Messages = messages,
-            HasMore = hasMore
+            HasMore = hasMore,
+            PinnedMessage = pinned
         });
     }
 
