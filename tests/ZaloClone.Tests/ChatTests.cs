@@ -112,4 +112,47 @@ public class ChatTests(ZaloAppFactory factory)
 
         Assert.Contains("Tin 55", contents);
     }
+
+    [Fact(DisplayName = "CHAT-25 API /Chat/Messages trả đủ isPinned và thông tin trả lời")]
+    public async Task Messages_ReturnsPinAndReplyFields()
+    {
+        var conversationId = await CreateConversationAsync(User1Id, User2Id, messageCount: 2);
+        await factory.WithDbAsync(async db =>
+        {
+            var list = db.Messages.Where(m => m.ConversationId == conversationId).OrderBy(m => m.CreatedAt).ToList();
+            list[0].IsPinned = true;
+            list[0].PinnedAt = DateTimeOffset.UtcNow;
+            list[0].PinnedById = User1Id;
+            list[1].ReplyToId = list[0].Id;
+            await db.SaveChangesAsync();
+        });
+        var client = await LoginAsync(factory, "user1@zalo.local");
+
+        var json = await client.GetFromJsonAsync<JsonElement>($"/Chat/Messages?conversationId={conversationId}");
+        var messages = json.GetProperty("data").GetProperty("messages").EnumerateArray().ToList();
+
+        Assert.True(messages[0].GetProperty("isPinned").GetBoolean());
+        Assert.Equal("Tin 1", messages[1].GetProperty("replyToContent").GetString());
+    }
+
+    [Fact(DisplayName = "CHAT-26 Tải tin cũ hơn theo mốc trả đúng trang và hasMore")]
+    public async Task Messages_Before_ReturnsOlderPage()
+    {
+        var conversationId = await CreateConversationAsync(User1Id, User2Id, messageCount: 45);
+        var client = await LoginAsync(factory, "user1@zalo.local");
+
+        var first = await client.GetFromJsonAsync<JsonElement>($"/Chat/Messages?conversationId={conversationId}&take=30");
+        var firstPage = first.GetProperty("data");
+        var oldestId = firstPage.GetProperty("messages")[0].GetProperty("id").GetGuid();
+        var second = await client.GetFromJsonAsync<JsonElement>($"/Chat/Messages?conversationId={conversationId}&before={oldestId}&take=30");
+        var secondPage = second.GetProperty("data");
+        var secondContents = secondPage.GetProperty("messages").EnumerateArray().Select(m => m.GetProperty("content").GetString()).ToList();
+
+        Assert.True(firstPage.GetProperty("hasMore").GetBoolean());
+        Assert.Equal("Tin 16", firstPage.GetProperty("messages")[0].GetProperty("content").GetString());
+        Assert.Equal(15, secondContents.Count);
+        Assert.Equal("Tin 1", secondContents[0]);
+        Assert.Equal("Tin 15", secondContents[^1]);
+        Assert.False(secondPage.GetProperty("hasMore").GetBoolean());
+    }
 }
