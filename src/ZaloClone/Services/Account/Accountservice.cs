@@ -133,9 +133,9 @@ public class AccountService : IAccountService
         };
         user.PasswordHash = _passwordHasher.HashPassword(user, generatedPassword);
 
-        var subject = "[ZaloClone] Thông tin mật khẩu đăng nhập tài khoản mới";
+        var subject = "[ChetasChat] Thông tin mật khẩu đăng nhập tài khoản mới";
         var htmlBody = $"<p>Xin chào <strong>{System.Net.WebUtility.HtmlEncode(user.DisplayName)}</strong>,</p>"
-                     + "<p>Tài khoản ZaloClone của bạn đã được đăng ký thành công.</p>"
+                     + "<p>Tài khoản ChetasChat của bạn đã được đăng ký thành công.</p>"
                      + $"<p>Email đăng nhập: <strong>{System.Net.WebUtility.HtmlEncode(user.Email)}</strong></p>"
                      + $"<p>Mật khẩu tạm thời của bạn là: <strong style='font-size:18px;color:#0068ff;'>{System.Net.WebUtility.HtmlEncode(generatedPassword)}</strong></p>"
                      + "<p>Vui lòng đăng nhập và đổi sang mật khẩu mới ngay trong lần đăng nhập đầu tiên.</p>";
@@ -290,7 +290,7 @@ public class AccountService : IAccountService
         {
             try
             {
-                var subject = "[ZaloClone] Mã xác thực đặt lại mật khẩu (OTP)";
+                var subject = "[ChetasChat] Mã xác thực đặt lại mật khẩu (OTP)";
                 var htmlBody = $"<p>Xin chào <strong>{System.Net.WebUtility.HtmlEncode(user.DisplayName)}</strong>,</p>"
                              + $"<p>Mã OTP đặt lại mật khẩu của bạn là: <strong style='font-size:20px;color:#0068ff;'>{otp}</strong></p>"
                              + "<p>Mã có hiệu lực trong <strong>10 phút</strong>. Nếu bạn không yêu cầu thao tác này, vui lòng bỏ qua email.</p>";
@@ -623,9 +623,9 @@ public class AccountService : IAccountService
 
         if (_emailSender != null)
         {
-            var subject = "[ZaloClone] Thông tin mật khẩu tạm thời";
+            var subject = "[ChetasChat] Thông tin mật khẩu tạm thời";
             var htmlBody = $"<p>Xin chào <strong>{System.Net.WebUtility.HtmlEncode(user.DisplayName)}</strong>,</p>"
-                         + $"<p>Mật khẩu tạm thời để đăng nhập vào tài khoản ZaloClone của bạn là: <strong style='font-size:18px;color:#0068ff;'>{System.Net.WebUtility.HtmlEncode(tempPassword)}</strong></p>"
+                         + $"<p>Mật khẩu tạm thời để đăng nhập vào tài khoản ChetasChat của bạn là: <strong style='font-size:18px;color:#0068ff;'>{System.Net.WebUtility.HtmlEncode(tempPassword)}</strong></p>"
                          + "<p>Vui lòng đăng nhập và đổi sang mật khẩu mới ngay trong lần đăng nhập đầu tiên.</p>";
             try
             {

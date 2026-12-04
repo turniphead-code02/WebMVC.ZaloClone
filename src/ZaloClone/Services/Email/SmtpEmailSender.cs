@@ -45,8 +45,8 @@ public sealed class SmtpEmailSender : IEmailSender
             _configuration["Email:SmtpPassword"],
             _configuration["Email:SmtpPass"],
             _configuration["SmtpPass"]) ?? string.Empty;
-        var fromEmail = FirstNonEmpty(_configuration["Email:FromEmail"], smtpUser) ?? "no-reply@zaloclone.local";
-        var fromName = FirstNonEmpty(_configuration["Email:FromName"], "ZaloClone") ?? "ZaloClone";
+        var fromEmail = FirstNonEmpty(_configuration["Email:FromEmail"], smtpUser) ?? "no-reply@chetaschat.local";
+        var fromName = FirstNonEmpty(_configuration["Email:FromName"], "ChetasChat") ?? "ChetasChat";
         var enableSsl = !bool.TryParse(_configuration["Email:EnableSsl"], out var ssl) || ssl;
 
         // Khi SmtpHost trống (môi trường Development): ghi log thay vì throw exception

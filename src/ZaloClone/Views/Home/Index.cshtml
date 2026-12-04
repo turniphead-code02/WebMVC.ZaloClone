@@ -5,7 +5,7 @@
 @inject IWebHostEnvironment Env
 @{
 	Layout = null;
-	ViewData["Title"] = "Zalo Web Chat";
+	ViewData["Title"] = "ChetasChat";
 	var currentUserId = Model.CurrentUser.Id.ToString();
 	var activeConv = Model.ActiveConversation;
 	var activeConvId = activeConv?.Id.ToString() ?? "";
@@ -43,7 +43,7 @@
 <head>
 	<meta charset="utf-8" />
 	<meta name="viewport" content="width=device-width, initial-scale=1.0" />
-	<title>Zalo Clone - Trò chuyện trực tuyến</title>
+	<title>ChetasChat - Trò chuyện trực tuyến</title>
 	<!-- Bootstrap 5 CSS -->
 	<link rel="stylesheet" href="~/lib/bootstrap/dist/css/bootstrap.min.css" />
 	<!-- Bootstrap Icons -->
@@ -58,9 +58,9 @@
 		<!-- ==================== CỘT 1: MINI SIDEBAR ==================== -->
 		<aside class="mini-sidebar">
 			<div class="top-nav">
-				<!-- Logo Zalo -->
-				<a href="/" class="brand-logo" title="Zalo Clone">
-					<span>Z</span>
+				<!-- Logo ChetasChat -->
+				<a href="/" class="brand-logo" title="ChetasChat">
+					<span>C</span>
 				</a>
 
 				<!-- Navigation Icons -->
@@ -269,7 +269,7 @@
 			{
 				<div class="d-flex flex-column align-items-center justify-content-center h-100 text-muted">
 					<i class="bi bi-chat-square-quote display-1 text-secondary opacity-50 mb-3"></i>
-					<h4>Chào mừng đến với Zalo Clone!</h4>
+					<h4>Chào mừng đến với ChetasChat!</h4>
 					<p>Chọn một cuộc trò chuyện từ danh sách bên trái để bắt đầu chat.</p>
 				</div>
 			}
